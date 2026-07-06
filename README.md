@@ -9,7 +9,7 @@ Raqeebah is a self-hosted platform made for the collective monitoring and manage
     raqeebah run [project name] [process name] process.exe
     ```
 2. **Raqeebah SDK:** Using the SDKs (Rust, Python, or Node.js) in your code, you can set up trackers for specified functions, which will track its initiation, execution, and success/failure.
-3. **Raqeebah file change tracking: ** Running this command initiates a background process which tracks any changes to the provided file (Text-based formats only) and reports them to Raqeebah:
+3. **Raqeebah file change tracking:** Running this command initiates a background process which tracks any changes to the provided file (Text-based formats only) and reports them to Raqeebah:
     ```bash
     raqeebah watch [project name] [process name] file.txt
     ```
