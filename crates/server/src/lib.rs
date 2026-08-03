@@ -1,14 +1,23 @@
-pub fn add(left: u64, right: u64) -> u64 {
-    left + right
+use axum::{extract::Path, routing::get, Json, Router};
+use serde::Serialize;
+
+#[derive(Serialize)]
+struct Testing {
+    message: String,
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+async fn root() -> &'static str {
+    "Testing"
+}
 
-    #[test]
-    fn it_works() {
-        let result = add(2, 2);
-        assert_eq!(result, 4);
-    }
+async fn test(Path(title): Path<String>) -> Json<Testing> {
+    Json(Testing {
+        message: format!("Testing, {title}"),
+    })
+}
+
+pub fn app() -> Router {
+    Router::new()
+        .route("/", get(root))
+        .route("/hello/{title}", get(test))
 }
