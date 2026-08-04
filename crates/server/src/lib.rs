@@ -21,3 +21,5 @@ pub fn app() -> Router {
         .route("/", get(root))
         .route("/hello/{title}", get(test))
 }
+
+pub mod environment;
