@@ -1,9 +1,18 @@
-use axum::{extract::Path, routing::get, Json, Router};
+use crate::environment::Environment;
+use axum::{Json, Router, extract::Path, routing::get};
 use serde::Serialize;
+use sqlx::PgPool;
+use std::sync::Arc;
 
 #[derive(Serialize)]
 struct Testing {
     message: String,
+}
+
+#[derive(Clone)]
+pub struct ServerState {
+    pub db: PgPool,
+    pub config: Arc<Environment>,
 }
 
 async fn root() -> &'static str {
@@ -16,10 +25,12 @@ async fn test(Path(title): Path<String>) -> Json<Testing> {
     })
 }
 
-pub fn app() -> Router {
+pub fn app(state: ServerState) -> Router {
     Router::new()
         .route("/", get(root))
         .route("/hello/{title}", get(test))
+        .with_state(state)
 }
 
+pub mod db;
 pub mod environment;
