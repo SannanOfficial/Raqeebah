@@ -1,7 +1,6 @@
-use std::sync::Arc;
-
 use server::environment::Environment;
 use server::{ServerState, app, db};
+use std::sync::Arc;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {

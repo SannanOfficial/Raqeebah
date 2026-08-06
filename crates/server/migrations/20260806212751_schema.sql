@@ -1,0 +1,178 @@
+CREATE TABLE projects (
+    id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    name        TEXT NOT NULL UNIQUE,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE users (
+    id             UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    email          TEXT NOT NULL UNIQUE,
+    password_hash  TEXT NOT NULL,
+    role           TEXT NOT NULL
+                   CHECK (role IN ('viewer', 'admin', 'superadmin')),
+    created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at     TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE sessions (
+    id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id     UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    token_hash  TEXT NOT NULL UNIQUE,
+    expires_at  TIMESTAMPTZ NOT NULL,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX sessions_user_id_idx    ON sessions (user_id);
+CREATE INDEX sessions_expires_at_idx ON sessions (expires_at);
+
+CREATE TABLE project_memberships (
+    user_id     UUID NOT NULL REFERENCES users(id)    ON DELETE CASCADE,
+    project_id  UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (user_id, project_id)
+);
+
+CREATE INDEX project_memberships_project_id_idx ON project_memberships (project_id);
+
+CREATE TABLE services (
+    id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    project_id    UUID NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    process_name  TEXT NOT NULL,
+    api_key_hash  TEXT NOT NULL UNIQUE,
+    revoked       BOOLEAN NOT NULL DEFAULT FALSE,
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (project_id, process_name)
+);
+
+CREATE INDEX services_project_id_idx ON services (project_id);
+
+-- Partitioned by month. Every UNIQUE / PRIMARY KEY must include the
+-- partition key, which is why timestamp appears in all of them.
+CREATE TABLE events (
+    id               UUID NOT NULL DEFAULT gen_random_uuid(),
+    idempotency_key  TEXT NOT NULL,
+    service_id       UUID NOT NULL REFERENCES services(id) ON DELETE RESTRICT,
+    run_id           TEXT NOT NULL,
+    sequence_number  BIGINT NOT NULL,
+    status           TEXT NOT NULL
+                     CHECK (status IN ('init', 'success', 'failure', 'log')),
+    message          TEXT,
+    content_salt     BYTEA,
+    content_hash     TEXT NOT NULL,
+    chain_hash       TEXT NOT NULL,
+    line_count       INTEGER NOT NULL DEFAULT 1,
+    metadata         JSONB NOT NULL DEFAULT '{}'::jsonb,
+    search_vector    tsvector,
+    timestamp        TIMESTAMPTZ NOT NULL,
+    created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (id, timestamp),
+    UNIQUE (run_id, idempotency_key, timestamp),
+    UNIQUE (service_id, sequence_number, timestamp)
+) PARTITION BY RANGE (timestamp);
+
+CREATE UNIQUE INDEX one_lifecycle_event_per_run
+    ON events (run_id, status, timestamp)
+    WHERE status <> 'log';
+
+CREATE INDEX events_run_id_idx        ON events (run_id);
+CREATE INDEX events_service_id_idx    ON events (service_id);
+CREATE INDEX events_timestamp_idx     ON events (timestamp DESC);
+CREATE INDEX events_metadata_idx      ON events USING GIN (metadata);
+CREATE INDEX events_search_vector_idx ON events USING GIN (search_vector);
+CREATE INDEX events_chain_idx         ON events (service_id, sequence_number);
+
+CREATE OR REPLACE FUNCTION events_update_search_vector()
+RETURNS trigger AS $$
+BEGIN
+    NEW.search_vector := to_tsvector('english', COALESCE(NEW.message, ''));
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER events_search_vector_trigger
+    BEFORE INSERT OR UPDATE ON events
+    FOR EACH ROW EXECUTE FUNCTION events_update_search_vector();
+
+-- Safety valve so an out-of-range timestamp never fails an insert.
+CREATE TABLE events_default PARTITION OF events DEFAULT;
+
+CREATE TABLE chain_signatures (
+    id               UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    service_id       UUID NOT NULL REFERENCES services(id) ON DELETE RESTRICT,
+    sequence_number  BIGINT NOT NULL,
+    chain_head       TEXT NOT NULL,
+    signature        TEXT NOT NULL,
+    public_key_id    TEXT NOT NULL,
+    signed_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (service_id, sequence_number)
+);
+
+CREATE INDEX chain_signatures_service_idx ON chain_signatures (service_id, sequence_number DESC);
+
+CREATE TABLE tombstones (
+    id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    event_id    UUID NOT NULL,
+    event_ts    TIMESTAMPTZ NOT NULL,
+    actor_id    UUID REFERENCES users(id) ON DELETE SET NULL,
+    reason      TEXT,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    FOREIGN KEY (event_id, event_ts) REFERENCES events(id, timestamp) ON DELETE RESTRICT
+);
+
+CREATE INDEX tombstones_event_idx ON tombstones (event_id);
+
+CREATE TABLE audit_log (
+    id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id     UUID REFERENCES users(id) ON DELETE SET NULL,
+    action      TEXT NOT NULL,
+    target_id   TEXT NOT NULL,
+    details     JSONB NOT NULL DEFAULT '{}'::jsonb,
+    timestamp   TIMESTAMPTZ NOT NULL,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX audit_log_user_id_idx   ON audit_log (user_id);
+CREATE INDEX audit_log_timestamp_idx ON audit_log (timestamp DESC);
+
+-- Analytics rollups, incremented during ingestion.
+CREATE TABLE event_rollups (
+    service_id   UUID NOT NULL REFERENCES services(id) ON DELETE CASCADE,
+    bucket_hour  TIMESTAMPTZ NOT NULL,
+    status       TEXT NOT NULL,
+    event_count  BIGINT NOT NULL DEFAULT 0,
+    PRIMARY KEY (service_id, bucket_hour, status)
+);
+
+CREATE INDEX event_rollups_bucket_idx ON event_rollups (bucket_hour DESC);
+
+-- Tombstoning: wipes content, preserves the hash chain, writes the audit
+-- entry atomically. SECURITY DEFINER so the app role can call it without
+-- holding UPDATE on events directly.
+CREATE OR REPLACE FUNCTION tombstone_event(
+    p_event_id  UUID,
+    p_event_ts  TIMESTAMPTZ,
+    p_actor_id  UUID,
+    p_reason    TEXT
+) RETURNS VOID AS $$
+BEGIN
+    UPDATE events
+       SET message = NULL,
+           content_salt = NULL,
+           search_vector = NULL
+     WHERE id = p_event_id AND timestamp = p_event_ts;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'event % not found', p_event_id;
+    END IF;
+
+    INSERT INTO tombstones (event_id, event_ts, actor_id, reason)
+    VALUES (p_event_id, p_event_ts, p_actor_id, p_reason);
+
+    INSERT INTO audit_log (user_id, action, target_id, details, timestamp)
+    VALUES (p_actor_id, 'tombstone_event', p_event_id::text,
+            jsonb_build_object('reason', p_reason), now());
+END;
+$$ LANGUAGE plpgsql SECURITY DEFINER;
