@@ -4,6 +4,7 @@ pub struct Environment {
     pub embedding_dims: i32,
     pub signing_key_path: String,
     pub integrity_store_path: String,
+    pub admin_token: Option<String>,
 }
 
 impl Environment {
@@ -32,12 +33,17 @@ impl Environment {
             .or_else(|| std::env::var("INTEGRITY_STORE_PATH").ok())
             .unwrap_or_else(|| "sqlite://./raqeebah_integrity.db".to_string());
 
+        let admin_token = flag(&args, "--admin-token")
+            .or_else(|| std::env::var("ADMIN_TOKEN").ok())
+            .filter(|t| !t.is_empty());
+
         Ok(Environment {
             database_url,
             enable_vector,
             embedding_dims,
             signing_key_path,
             integrity_store_path,
+            admin_token,
         })
     }
 }

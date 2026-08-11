@@ -39,6 +39,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
 
+    if config.admin_token.is_none() {
+        tracing::warn!(
+            "ADMIN_TOKEN is not set; service registration is open to anyone who \
+         can reach this server — set it before exposing the server publicly"
+        );
+    }
+
     let state = ServerState {
         db: db_connection,
         config: Arc::new(config),
