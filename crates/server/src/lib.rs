@@ -21,6 +21,7 @@ pub fn app(state: ServerState) -> Router {
         .with_state(state)
 }
 
+pub mod auth;
 pub mod capabilities;
 pub mod db;
 pub mod environment;
