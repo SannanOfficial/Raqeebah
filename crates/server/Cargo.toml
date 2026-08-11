@@ -7,7 +7,7 @@ license.workspace = true
 [dependencies]
 anyhow = "1.0.104"
 axum = "0.8.9"
-chrono = "0.4.45"
+chrono = { version = "0.4.45", features = ["serde"] }
 dotenvy = "0.15.7"
 ed25519-dalek = "3.0.0"
 getrandom = "0.4.3"

@@ -1,12 +1,11 @@
+use crate::ServerState;
+use crate::error::{ApiError, ApiResult};
+use crate::keys;
 use axum::Json;
 use axum::extract::State;
 use axum::http::HeaderMap;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
-
-use crate::ServerState;
-use crate::error::{ApiError, ApiResult};
-use crate::keys;
 
 #[derive(Deserialize)]
 pub struct RegisterRequest {

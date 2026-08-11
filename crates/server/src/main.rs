@@ -1,6 +1,6 @@
 use server::environment::Environment;
 use server::{ServerState, app, capabilities, db, partitions};
-use server::{integrity, signing};
+use server::{integrity, signer_worker, signing};
 use std::sync::Arc;
 
 #[tokio::main]
@@ -46,12 +46,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         );
     }
 
+    let signer = Arc::new(signer);
+
+    let signer_worker =
+        signer_worker::spawn(db_connection.clone(), integrity.clone(), signer.clone());
+
     let state = ServerState {
         db: db_connection,
         config: Arc::new(config),
         capabilities,
-        signer: Arc::new(signer),
+        signer,
         integrity,
+        signer_worker,
     };
 
     let listener = tokio::net::TcpListener::bind("0.0.0.0:3000").await?;

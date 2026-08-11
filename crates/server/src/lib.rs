@@ -1,6 +1,7 @@
 use crate::capabilities::Capabilities;
 use crate::environment::Environment;
 use crate::integrity::IntegrityStore;
+use crate::signer_worker::SignerHandle;
 use crate::signing::Signer_;
 use axum::{Router, routing::post};
 use sqlx::PgPool;
@@ -13,16 +14,20 @@ pub struct ServerState {
     pub capabilities: Capabilities,
     pub signer: Arc<Signer_>,
     pub integrity: IntegrityStore,
+    pub signer_worker: SignerHandle,
 }
 
 pub fn app(state: ServerState) -> Router {
     Router::new()
         .route("/services/register", post(routes::services::register))
+        .route("/events", post(routes::events::create))
+        .route("/events/batch", post(routes::events::create_batch))
         .with_state(state)
 }
 
 pub mod auth;
 pub mod capabilities;
+pub mod chain;
 pub mod db;
 pub mod environment;
 pub mod error;
@@ -30,4 +35,5 @@ pub mod integrity;
 pub mod keys;
 pub mod partitions;
 pub mod routes;
+pub mod signer_worker;
 pub mod signing;
