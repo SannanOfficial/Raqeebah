@@ -1,6 +1,6 @@
 use server::environment::Environment;
-use server::signing;
 use server::{ServerState, app, capabilities, db, partitions};
+use server::{integrity, signing};
 use std::sync::Arc;
 
 #[tokio::main]
@@ -23,6 +23,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let signer = signing::load_or_create(std::path::Path::new(&config.signing_key_path))?;
     tracing::info!(key_id = %signer.key_id(), "signing key ready");
 
+    let integrity = integrity::IntegrityStore::open(&config.integrity_store_path).await?;
+    integrity::reconcile(&integrity, &db_connection).await?;
+
     let timer_pool = db_connection.clone();
     let timer_trigram = capabilities.trigram;
     tokio::spawn(async move {
@@ -41,6 +44,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         config: Arc::new(config),
         capabilities,
         signer: Arc::new(signer),
+        integrity,
     };
 
     let listener = tokio::net::TcpListener::bind("0.0.0.0:3000").await?;

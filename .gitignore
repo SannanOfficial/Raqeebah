@@ -1,3 +1,6 @@
 /target
 .env
 raqeebah_key
+raqeebah_integrity.db
+raqeebah_integrity.db-wal
+raqeebah_integrity.db-shm

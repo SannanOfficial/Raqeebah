@@ -1,5 +1,6 @@
 use crate::capabilities::Capabilities;
 use crate::environment::Environment;
+use crate::integrity::IntegrityStore;
 use crate::signing::Signer_;
 use axum::{Json, Router, extract::Path, routing::get};
 use serde::Serialize;
@@ -17,6 +18,7 @@ pub struct ServerState {
     pub config: Arc<Environment>,
     pub capabilities: Capabilities,
     pub signer: Arc<Signer_>,
+    pub integrity: IntegrityStore,
 }
 
 async fn root() -> &'static str {
@@ -39,5 +41,6 @@ pub fn app(state: ServerState) -> Router {
 pub mod capabilities;
 pub mod db;
 pub mod environment;
+pub mod integrity;
 pub mod partitions;
 pub mod signing;
