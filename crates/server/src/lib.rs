@@ -41,6 +41,7 @@ pub fn app(state: ServerState) -> Router {
 pub mod capabilities;
 pub mod db;
 pub mod environment;
+pub mod error;
 pub mod integrity;
 pub mod partitions;
 pub mod signing;
