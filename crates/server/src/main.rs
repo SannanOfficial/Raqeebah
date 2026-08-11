@@ -1,17 +1,23 @@
 use server::environment::Environment;
-use server::{ServerState, app, db, partitions};
+use server::{ServerState, app, capabilities, db, partitions};
 use std::sync::Arc;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    tracing_subscriber::fmt::init();
+
     dotenvy::dotenv().ok();
     let config = Environment::load()?;
 
     let db_connection = db::connect(&config.database_url).await?;
     sqlx::query("SELECT 1").execute(&db_connection).await?;
-    println!("Database connected");
+    tracing::info!("database connected");
 
     partitions::ensure_partitions(&db_connection, 3).await?;
+
+    let capabilities =
+        capabilities::detect_and_apply(&db_connection, config.enable_vector, config.embedding_dims)
+            .await;
 
     let timer_pool = db_connection.clone();
     tokio::spawn(async move {
@@ -28,10 +34,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let state = ServerState {
         db: db_connection,
         config: Arc::new(config),
+        capabilities,
     };
 
     let listener = tokio::net::TcpListener::bind("0.0.0.0:3000").await?;
-    println!("Server at {}", listener.local_addr()?);
+    tracing::info!(address = %listener.local_addr()?, "server listening");
     axum::serve(listener, app(state)).await?;
 
     Ok(())

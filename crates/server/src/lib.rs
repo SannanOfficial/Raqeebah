@@ -1,3 +1,4 @@
+use crate::capabilities::Capabilities;
 use crate::environment::Environment;
 use axum::{Json, Router, extract::Path, routing::get};
 use serde::Serialize;
@@ -13,6 +14,7 @@ struct Testing {
 pub struct ServerState {
     pub db: PgPool,
     pub config: Arc<Environment>,
+    pub capabilities: Capabilities,
 }
 
 async fn root() -> &'static str {
@@ -32,6 +34,7 @@ pub fn app(state: ServerState) -> Router {
         .with_state(state)
 }
 
+pub mod capabilities;
 pub mod db;
 pub mod environment;
 pub mod partitions;
