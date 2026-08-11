@@ -1,8 +1,13 @@
+use crate::capabilities::create_trigram_index;
 use chrono::{Datelike, Utc};
 use sqlx::AssertSqlSafe;
 use sqlx::PgPool;
 
-pub async fn ensure_partitions(pool: &PgPool, months_ahead: u32) -> Result<(), sqlx::Error> {
+pub async fn ensure_partitions(
+    pool: &PgPool,
+    months_ahead: u32,
+    trigram: bool,
+) -> Result<(), sqlx::Error> {
     let now = Utc::now();
 
     for offset in 0..=months_ahead {
@@ -12,10 +17,15 @@ pub async fn ensure_partitions(pool: &PgPool, months_ahead: u32) -> Result<(), s
         let name = format!("events_{year}_{month:02}");
         let sql = format!(
             "CREATE TABLE IF NOT EXISTS {name} PARTITION OF events \
-             FOR VALUES FROM ('{year}-{month:02}-01') TO ('{next_year}-{next_month:02}-01')"
+     FOR VALUES FROM ('{year}-{month:02}-01 00:00:00+00') \
+     TO ('{next_year}-{next_month:02}-01 00:00:00+00')"
         );
 
         sqlx::query(AssertSqlSafe(sql)).execute(pool).await?;
+
+        if trigram {
+            create_trigram_index(pool, &name).await?;
+        }
     }
 
     Ok(())

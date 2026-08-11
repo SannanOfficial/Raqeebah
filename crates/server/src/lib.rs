@@ -1,5 +1,6 @@
 use crate::capabilities::Capabilities;
 use crate::environment::Environment;
+use crate::signing::Signer_;
 use axum::{Json, Router, extract::Path, routing::get};
 use serde::Serialize;
 use sqlx::PgPool;
@@ -15,6 +16,7 @@ pub struct ServerState {
     pub db: PgPool,
     pub config: Arc<Environment>,
     pub capabilities: Capabilities,
+    pub signer: Arc<Signer_>,
 }
 
 async fn root() -> &'static str {
@@ -38,3 +40,4 @@ pub mod capabilities;
 pub mod db;
 pub mod environment;
 pub mod partitions;
+pub mod signing;

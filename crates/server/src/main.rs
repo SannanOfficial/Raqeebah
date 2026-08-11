@@ -1,31 +1,36 @@
 use server::environment::Environment;
+use server::signing;
 use server::{ServerState, app, capabilities, db, partitions};
 use std::sync::Arc;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt::init();
-
     dotenvy::dotenv().ok();
+
     let config = Environment::load()?;
 
     let db_connection = db::connect(&config.database_url).await?;
     sqlx::query("SELECT 1").execute(&db_connection).await?;
     tracing::info!("database connected");
 
-    partitions::ensure_partitions(&db_connection, 3).await?;
-
     let capabilities =
         capabilities::detect_and_apply(&db_connection, config.enable_vector, config.embedding_dims)
             .await;
 
+    partitions::ensure_partitions(&db_connection, 3, capabilities.trigram).await?;
+
+    let signer = signing::load_or_create(std::path::Path::new(&config.signing_key_path))?;
+    tracing::info!(key_id = %signer.key_id(), "signing key ready");
+
     let timer_pool = db_connection.clone();
+    let timer_trigram = capabilities.trigram;
     tokio::spawn(async move {
         let mut ticker = tokio::time::interval(std::time::Duration::from_secs(86_400));
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             ticker.tick().await;
-            if let Err(e) = partitions::ensure_partitions(&timer_pool, 3).await {
+            if let Err(e) = partitions::ensure_partitions(&timer_pool, 3, timer_trigram).await {
                 tracing::error!(error = %e, "partition creation failed");
             }
         }
@@ -35,6 +40,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         db: db_connection,
         config: Arc::new(config),
         capabilities,
+        signer: Arc::new(signer),
     };
 
     let listener = tokio::net::TcpListener::bind("0.0.0.0:3000").await?;

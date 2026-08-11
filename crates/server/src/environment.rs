@@ -2,6 +2,7 @@ pub struct Environment {
     pub database_url: String,
     pub enable_vector: bool,
     pub embedding_dims: i32,
+    pub signing_key_path: String,
 }
 
 impl Environment {
@@ -22,10 +23,15 @@ impl Environment {
             .and_then(|v| v.parse().ok())
             .unwrap_or(384);
 
+        let signing_key_path = flag(&args, "--signing-key-path")
+            .or_else(|| std::env::var("SIGNING_KEY_PATH").ok())
+            .unwrap_or_else(|| "./raqeebah_key".to_string());
+
         Ok(Environment {
             database_url,
             enable_vector,
             embedding_dims,
+            signing_key_path,
         })
     }
 }

@@ -65,15 +65,43 @@ async fn apply_trigram(pool: &PgPool) -> Result<bool, sqlx::Error> {
         .execute(pool)
         .await?;
 
-    sqlx::query(
-        "CREATE INDEX CONCURRENTLY IF NOT EXISTS events_message_trgm_idx \
-         ON events USING GIN (message gin_trgm_ops)",
+    // Postgres rejects CREATE INDEX CONCURRENTLY on a partitioned parent, so
+    // the index is built on each partition individually.
+    let partitions = list_partitions(pool).await?;
+    for partition in &partitions {
+        create_trigram_index(pool, partition).await?;
+    }
+
+    tracing::info!(
+        partitions = partitions.len(),
+        "pg_trgm ready; substring search enabled"
+    );
+    Ok(true)
+}
+
+pub async fn list_partitions(pool: &PgPool) -> Result<Vec<String>, sqlx::Error> {
+    let rows: Vec<(String,)> = sqlx::query_as(
+        "SELECT child.relname \
+           FROM pg_inherits \
+           JOIN pg_class parent ON pg_inherits.inhparent = parent.oid \
+           JOIN pg_class child  ON pg_inherits.inhrelid  = child.oid \
+          WHERE parent.relname = 'events'",
     )
-    .execute(pool)
+    .fetch_all(pool)
     .await?;
 
-    tracing::info!("pg_trgm ready; substring search enabled");
-    Ok(true)
+    Ok(rows.into_iter().map(|(name,)| name).collect())
+}
+
+pub async fn create_trigram_index(pool: &PgPool, partition: &str) -> Result<(), sqlx::Error> {
+    // Safe: partition names come from pg_inherits or are generated from the
+    // system clock, not from user input.
+    let sql = format!(
+        "CREATE INDEX CONCURRENTLY IF NOT EXISTS {partition}_message_trgm_idx \
+         ON {partition} USING GIN (message gin_trgm_ops)"
+    );
+    sqlx::query(AssertSqlSafe(sql)).execute(pool).await?;
+    Ok(())
 }
 
 async fn apply_vector(pool: &PgPool, dims: i32) -> Result<bool, sqlx::Error> {
@@ -115,7 +143,7 @@ async fn apply_vector(pool: &PgPool, dims: i32) -> Result<bool, sqlx::Error> {
 
 /// Append only is much preferred for immutability at a database level, although, is not
 /// strictly required as the software verifies database records at an application level as
-/// well.
+/// well, but append-only permissions would prevent it too instead of simply detecting it.
 async fn is_append_only(pool: &PgPool, table: &str) -> Result<bool, sqlx::Error> {
     let row: (bool, bool) = sqlx::query_as(
         "SELECT \
