@@ -1,0 +1,282 @@
+@import "tailwindcss";
+
+/* ---------------------------------------------------------------------------
+   Raqeebah — a kinetic editorial poster.
+
+   Built from 3px rules and solid blocks. Stark ground, near-black ink, one
+   flood colour: ultramarine. No gradients, no shadows, no border radius.
+
+   Theming: light lives on :root, dark is applied either by the system
+   preference or by an explicit `data-theme` on <html>. An explicit choice
+   always wins, in both directions — the toggle writes that attribute and a
+   pre-paint script in the root layout restores it before first render.
+   --------------------------------------------------------------------------- */
+
+:root {
+  color-scheme: light;
+
+  --rq-paper: #f4f4f2;
+  --rq-ink: #0b0b0c;
+  --rq-flood: #1f23db;
+  --rq-rule: #c9c9c4;
+  --rq-muted: #5e5e5c;
+
+  background-color: var(--rq-paper);
+}
+
+/* System preference — unless the reader has explicitly asked for light. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+
+    --rq-paper: #0b0b0c;
+    --rq-ink: #f4f4f2;
+    /* Lightened for the dark ground. At 3.47:1 against #0b0b0c this is for
+       large type, rules and marks only — never small body copy. */
+    --rq-flood: #4a4eff;
+    --rq-rule: #2a2a2e;
+    --rq-muted: #9a9a97;
+  }
+}
+
+/* Explicit choice, which beats the system either way. */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  --rq-paper: #0b0b0c;
+  --rq-ink: #f4f4f2;
+  --rq-flood: #4a4eff;
+  --rq-rule: #2a2a2e;
+  --rq-muted: #9a9a97;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+@theme inline {
+  --color-paper: var(--rq-paper);
+  --color-ink: var(--rq-ink);
+  --color-flood: var(--rq-flood);
+  --color-rule: var(--rq-rule);
+  --color-muted: var(--rq-muted);
+
+  --font-display: var(--font-anybody);
+  --font-sans: var(--font-archivo);
+  --font-mono: var(--font-spline-mono);
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  background-color: var(--rq-paper);
+  color: var(--rq-ink);
+  font-family: var(--font-archivo), ui-sans-serif, system-ui, sans-serif;
+  font-size: 1.0625rem;
+  line-height: 1.6;
+}
+
+::selection {
+  background-color: var(--rq-flood);
+  color: var(--rq-paper);
+}
+
+/* Focus is a hard flood rule. On flood-filled surfaces it inverts to paper so
+   it stays visible. */
+:focus-visible {
+  outline: 3px solid var(--rq-flood);
+  outline-offset: 2px;
+  border-radius: 0;
+}
+
+.rq-on-flood:focus-visible {
+  outline-color: var(--rq-paper);
+}
+
+/* --- Type ------------------------------------------------------------------
+   Every class here sets font-size, and several set colour. They are defined
+   after the Tailwind import, so an equal-specificity utility (`text-sm`,
+   `text-ink`) LOSES to them silently. Pick the right class; do not layer.
+
+   Contrast rule, enforced: small text NEVER takes the flood as a foreground
+   colour. On the dark ground it only reaches 3.58:1. Flood carries small text
+   the other way round — knocked out of a flood block (.rq-plate-tab), which
+   clears 4.96:1 in both schemes — or it stays on rules, marks and large type.
+   --------------------------------------------------------------------------- */
+
+.rq-mega {
+  font-family: var(--font-anybody), ui-sans-serif, system-ui, sans-serif;
+  /* Narrow by default so the warp has room to widen letters without ever
+     pushing the line past the container. Never wraps — a broken word here
+     would read as a mistake, not a poster. */
+  font-variation-settings: "wdth" 100, "wght" 700;
+  font-size: clamp(2.5rem, 11.5vw, 10.5rem);
+  line-height: 0.86;
+  letter-spacing: -0.03em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.rq-plate-title {
+  font-family: var(--font-anybody), ui-sans-serif, system-ui, sans-serif;
+  font-variation-settings: "wdth" 112, "wght" 600;
+  font-size: clamp(1.6rem, 3.4vw, 2.5rem);
+  line-height: 1.02;
+  letter-spacing: -0.02em;
+  text-transform: uppercase;
+}
+
+.rq-sub {
+  font-family: var(--font-archivo), ui-sans-serif, system-ui, sans-serif;
+  font-size: clamp(1.0625rem, 1.9vw, 1.4rem);
+  line-height: 1.45;
+  text-wrap: pretty;
+}
+
+.rq-body {
+  font-size: 1.0625rem;
+  line-height: 1.6;
+  text-wrap: pretty;
+}
+
+.rq-note {
+  font-size: 0.875rem;
+  line-height: 1.55;
+  color: var(--rq-muted);
+  text-wrap: pretty;
+}
+
+.rq-mono {
+  font-family: var(--font-spline-mono), ui-monospace, SFMono-Regular, monospace;
+  font-size: 0.8125rem;
+  letter-spacing: 0.005em;
+  font-variant-ligatures: none;
+}
+
+.rq-tab {
+  font-family: var(--font-spline-mono), ui-monospace, monospace;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
+/* --- Plates ---------------------------------------------------------------- */
+
+.rq-plate {
+  border: 3px solid var(--rq-ink);
+  background-color: var(--rq-paper);
+}
+
+.rq-plate-tab {
+  display: inline-block;
+  background-color: var(--rq-flood);
+  color: var(--rq-paper);
+  padding: 0.3rem 0.75rem 0.25rem;
+}
+
+.rq-rule {
+  border-top: 3px solid var(--rq-ink);
+}
+
+/* --- Controls -------------------------------------------------------------- */
+
+.rq-btn {
+  font-family: var(--font-spline-mono), ui-monospace, monospace;
+  font-size: 0.75rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  border: 2px solid var(--rq-ink);
+  background-color: transparent;
+  color: var(--rq-ink);
+  padding: 0.4rem 0.75rem;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.rq-btn:hover:not(:disabled) {
+  background-color: var(--rq-ink);
+  color: var(--rq-paper);
+}
+
+.rq-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.rq-btn[aria-pressed="true"] {
+  background-color: var(--rq-flood);
+  border-color: var(--rq-flood);
+  color: var(--rq-paper);
+}
+
+.rq-pick {
+  appearance: none;
+  flex: none;
+  width: 0.8125rem;
+  height: 0.8125rem;
+  border: 2px solid var(--rq-ink);
+  background-color: transparent;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.rq-pick:checked {
+  background-color: var(--rq-flood);
+  border-color: var(--rq-flood);
+}
+
+.rq-input {
+  font-family: var(--font-archivo), ui-sans-serif, system-ui, sans-serif;
+  font-size: 1rem;
+  width: 100%;
+  border: 2px solid var(--rq-ink);
+  background-color: transparent;
+  color: var(--rq-ink);
+  padding: 0.55rem 0.7rem;
+}
+
+.rq-input::placeholder {
+  color: var(--rq-muted);
+}
+
+.rq-link {
+  color: var(--rq-ink);
+  text-decoration-color: var(--rq-flood);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 3px;
+  transition: color 140ms ease;
+}
+
+.rq-link:hover {
+  color: var(--rq-flood);
+}
+
+/* --- Motion ---------------------------------------------------------------
+   The budget: the headline responds to the pointer, the console streams, and
+   controls change state. Nothing else moves.
+   --------------------------------------------------------------------------- */
+
+.rq-kinetic-letter {
+  display: inline-block;
+  transition: font-variation-settings 260ms cubic-bezier(0.22, 0.61, 0.36, 1);
+  will-change: font-variation-settings;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rq-kinetic-letter {
+    font-variation-settings: "wdth" 100, "wght" 700 !important;
+    transition: none;
+    will-change: auto;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

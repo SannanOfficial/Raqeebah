@@ -34,3 +34,4 @@ pub fn app(state: ServerState) -> Router {
 
 pub mod db;
 pub mod environment;
+pub mod partitions;
