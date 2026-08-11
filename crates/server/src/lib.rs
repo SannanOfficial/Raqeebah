@@ -3,7 +3,10 @@ use crate::environment::Environment;
 use crate::integrity::IntegrityStore;
 use crate::signer_worker::SignerHandle;
 use crate::signing::Signer_;
-use axum::{Router, routing::post};
+use axum::{
+    Router,
+    routing::{get, post},
+};
 use sqlx::PgPool;
 use std::sync::Arc;
 
@@ -22,6 +25,7 @@ pub fn app(state: ServerState) -> Router {
         .route("/services/register", post(routes::services::register))
         .route("/events", post(routes::events::create))
         .route("/events/batch", post(routes::events::create_batch))
+        .route("/verify/{service_id}", get(routes::verify::verify_service))
         .with_state(state)
 }
 
@@ -37,3 +41,4 @@ pub mod partitions;
 pub mod routes;
 pub mod signer_worker;
 pub mod signing;
+pub mod verify;

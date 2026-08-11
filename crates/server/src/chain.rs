@@ -8,6 +8,10 @@ use uuid::Uuid;
 
 const GENESIS_HASH: &str = "0000000000000000000000000000000000000000000000000000000000000000";
 
+pub(crate) fn genesis_hash() -> &'static str {
+    GENESIS_HASH
+}
+
 pub struct IncomingEvent {
     pub idempotency_key: String,
     pub run_id: String,
@@ -24,14 +28,14 @@ pub struct WriteOutcome {
     pub inserted: bool,
 }
 
-fn hash_content(salt: &[u8], message: Option<&str>) -> String {
+pub(crate) fn hash_content(salt: &[u8], message: Option<&str>) -> String {
     let mut hasher = Sha256::new();
     hasher.update(salt);
     hasher.update(message.unwrap_or("").as_bytes());
     hex::encode(hasher.finalize())
 }
 
-fn compute_chain_hash(
+pub(crate) fn compute_chain_hash(
     previous_chain_hash: &str,
     sequence_number: i64,
     service_id: Uuid,

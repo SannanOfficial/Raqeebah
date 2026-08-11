@@ -1,4 +1,4 @@
-use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
+use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
 use std::io::{IsTerminal, Write};
 use std::path::Path;
 
@@ -37,6 +37,25 @@ impl Signer_ {
         hex::encode(sig.to_bytes())
     }
 
+    /// Verifies a hex-encoded signature over a chain head. Uses only the
+    /// public key, so this same check can be performed by anyone holding it,
+    /// such as an external auditor (Obviously, they should not be given the secret).
+    pub fn verify(&self, chain_head: &str, signature_hex: &str) -> bool {
+        let Ok(bytes) = hex::decode(signature_hex) else {
+            return false;
+        };
+
+        let Ok(bytes) = <[u8; 64]>::try_from(bytes.as_slice()) else {
+            return false;
+        };
+
+        let signature = Signature::from_bytes(&bytes);
+
+        self.verifying_key()
+            .verify(chain_head.as_bytes(), &signature)
+            .is_ok()
+    }
+
     pub fn verifying_key(&self) -> VerifyingKey {
         self.key.verifying_key()
     }
@@ -53,9 +72,6 @@ impl Signer_ {
     }
 }
 
-/// Loads the signing key from path. If absent: prompts an interactive
-/// operator to supply one, and generates a fresh key if they decline or if
-/// stdin is not a terminal (such as with Docker, CI).
 pub fn load_or_create(path: &Path) -> Result<Signer_, KeyError> {
     if path.exists() {
         let key = read_key(path)?;
@@ -113,11 +129,9 @@ fn generate() -> SigningKey {
 fn parse_key(hex_str: &str) -> Result<SigningKey, KeyError> {
     let bytes =
         hex::decode(hex_str).map_err(|e| KeyError::Malformed(format!("not valid hex: {e}")))?;
-
     let bytes: [u8; 32] = bytes
         .try_into()
         .map_err(|_| KeyError::Malformed("expected 32 bytes (64 hex characters)".into()))?;
-
     Ok(SigningKey::from_bytes(&bytes))
 }
 
@@ -143,4 +157,39 @@ fn restrict_permissions(path: &Path) -> Result<(), KeyError> {
 fn restrict_permissions(_path: &Path) -> Result<(), KeyError> {
     tracing::warn!("cannot restrict signing key file permissions on this platform");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sign_and_verify_round_trip() {
+        let signer = Signer_ { key: generate() };
+        let head = "abc123";
+        let sig = signer.sign(head);
+        assert!(signer.verify(head, &sig));
+    }
+
+    #[test]
+    fn verification_fails_on_altered_head() {
+        let signer = Signer_ { key: generate() };
+        let sig = signer.sign("original");
+        assert!(!signer.verify("tampered", &sig));
+    }
+
+    #[test]
+    fn verification_fails_on_malformed_signature() {
+        let signer = Signer_ { key: generate() };
+        assert!(!signer.verify("head", "not-hex"));
+        assert!(!signer.verify("head", "deadbeef"));
+    }
+
+    #[test]
+    fn a_different_key_cannot_verify() {
+        let a = Signer_ { key: generate() };
+        let b = Signer_ { key: generate() };
+        let sig = a.sign("head");
+        assert!(!b.verify("head", &sig));
+    }
 }

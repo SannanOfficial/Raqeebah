@@ -137,13 +137,18 @@ CREATE TABLE audit_log (
 CREATE INDEX audit_log_user_id_idx   ON audit_log (user_id);
 CREATE INDEX audit_log_timestamp_idx ON audit_log (timestamp DESC);
 
--- Analytics rollups, incremented during ingestion.
+-- Analytics rollups, incremented during ingestion so charts never scan the
+-- events table. Each event contributes two rows: one bucketed on the
+-- sender's claimed time, one on arrival. Neither timestamp is authoritative,
+-- so charts offer the same choice the event timeline does.
 CREATE TABLE event_rollups (
-    service_id   UUID NOT NULL REFERENCES services(id) ON DELETE CASCADE,
-    bucket_hour  TIMESTAMPTZ NOT NULL,
-    status       TEXT NOT NULL,
-    event_count  BIGINT NOT NULL DEFAULT 0,
-    PRIMARY KEY (service_id, bucket_hour, status)
+    service_id     UUID NOT NULL REFERENCES services(id) ON DELETE CASCADE,
+    bucket_hour    TIMESTAMPTZ NOT NULL,
+    status         TEXT NOT NULL,
+    bucket_source  TEXT NOT NULL
+                   CHECK (bucket_source IN ('sender', 'received')),
+    event_count    BIGINT NOT NULL DEFAULT 0,
+    PRIMARY KEY (service_id, bucket_hour, status, bucket_source)
 );
 
 CREATE INDEX event_rollups_bucket_idx ON event_rollups (bucket_hour DESC);
