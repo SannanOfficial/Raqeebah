@@ -1,5 +1,5 @@
 use server::environment::Environment;
-use server::{ServerState, app, capabilities, db, partitions};
+use server::{ServerState, app, capabilities, db, partitions, sessions};
 use server::{integrity, signer_worker, signing, users};
 use std::io::{IsTerminal, Write};
 use std::sync::Arc;
@@ -45,6 +45,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             ticker.tick().await;
             if let Err(e) = partitions::ensure_partitions(&timer_pool, 3, timer_trigram).await {
                 tracing::error!(error = %e, "partition creation failed");
+            }
+        }
+    });
+
+    let session_pool = db_connection.clone();
+    tokio::spawn(async move {
+        let mut ticker = tokio::time::interval(std::time::Duration::from_secs(3_600));
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            ticker.tick().await;
+            match sessions::purge_expired(&session_pool).await {
+                Ok(n) if n > 0 => tracing::debug!(purged = n, "expired sessions removed"),
+                Ok(_) => {}
+                Err(e) => tracing::error!(error = %e, "session cleanup failed"),
             }
         }
     });

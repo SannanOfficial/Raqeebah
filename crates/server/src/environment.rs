@@ -6,6 +6,8 @@ pub struct Environment {
     pub integrity_store_path: String,
     pub admin_token: Option<String>,
     pub reset_superadmin: Option<String>,
+    pub session_lifetime_days: i64,
+    pub secure_cookies: bool,
 }
 
 impl Environment {
@@ -38,6 +40,16 @@ impl Environment {
             .or_else(|| std::env::var("ADMIN_TOKEN").ok())
             .filter(|t| !t.is_empty());
 
+        let session_lifetime_days = flag(&args, "--session-lifetime-days")
+            .or_else(|| std::env::var("SESSION_LIFETIME_DAYS").ok())
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(30);
+
+        let secure_cookies = flag(&args, "--secure-cookies")
+            .or_else(|| std::env::var("SECURE_COOKIES").ok())
+            .map(|v| v == "true" || v == "1")
+            .unwrap_or(false);
+
         // Flag only, not an env var!
         let reset_superadmin = flag(&args, "--reset-superadmin");
 
@@ -49,6 +61,8 @@ impl Environment {
             integrity_store_path,
             admin_token,
             reset_superadmin,
+            session_lifetime_days,
+            secure_cookies,
         })
     }
 }

@@ -33,6 +33,8 @@ pub fn app(state: ServerState) -> Router {
         // as a service id and rejected as an invalid uuid.
         .route("/verify/audit", get(routes::verify::verify_audit))
         .route("/verify/{service_id}", get(routes::verify::verify_service))
+        .route("/auth/login", post(routes::auth::login))
+        .route("/auth/logout", post(routes::auth::logout))
         .with_state(state)
 }
 
@@ -48,6 +50,7 @@ pub mod integrity;
 pub mod keys;
 pub mod partitions;
 pub mod routes;
+pub mod sessions;
 pub mod signer_worker;
 pub mod signing;
 pub mod users;
