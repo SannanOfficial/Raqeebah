@@ -23,6 +23,9 @@ pub enum AuditAction {
     DeleteUser,
     UpdateRole,
     CreateProject,
+    GrantMembership,
+    RevokeMembership,
+    RevokeSessions,
     ResetSuperadmin,
     Login,
     LoginFailed,
@@ -38,6 +41,9 @@ impl AuditAction {
             AuditAction::DeleteUser => "delete_user",
             AuditAction::UpdateRole => "update_role",
             AuditAction::CreateProject => "create_project",
+            AuditAction::GrantMembership => "grant_membership",
+            AuditAction::RevokeMembership => "revoke_membership",
+            AuditAction::RevokeSessions => "revoke_sessions",
             AuditAction::ResetSuperadmin => "reset_superadmin",
             AuditAction::Login => "login",
             AuditAction::LoginFailed => "login_failed",
@@ -126,10 +132,6 @@ pub async fn next_position(
     Ok((sequence_number, content_hash, chain_hash))
 }
 
-/// Writes an audit entry into the caller's transaction.
-///
-/// Always called inside the same transaction as the action being recorded, so
-/// an action can never commit without its audit entry, or the reverse.
 pub async fn record(
     tx: &mut Transaction<'_, Postgres>,
     entry: AuditEntry,
@@ -204,5 +206,33 @@ mod tests {
                 &serde_json::json!({"reason": "other"})
             )
         );
+    }
+
+    #[test]
+    fn action_strings_are_unique() {
+        let all = [
+            AuditAction::TombstoneEvent,
+            AuditAction::RevokeService,
+            AuditAction::RegisterService,
+            AuditAction::CreateUser,
+            AuditAction::DeleteUser,
+            AuditAction::UpdateRole,
+            AuditAction::CreateProject,
+            AuditAction::GrantMembership,
+            AuditAction::RevokeMembership,
+            AuditAction::RevokeSessions,
+            AuditAction::ResetSuperadmin,
+            AuditAction::Login,
+            AuditAction::LoginFailed,
+        ];
+
+        let mut seen = std::collections::HashSet::new();
+        for action in all {
+            assert!(
+                seen.insert(action.as_str()),
+                "duplicate: {}",
+                action.as_str()
+            );
+        }
     }
 }

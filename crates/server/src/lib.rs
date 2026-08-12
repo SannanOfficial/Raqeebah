@@ -29,16 +29,37 @@ pub fn app(state: ServerState) -> Router {
         )
         .route("/events/batch", post(routes::events::create_batch))
         .route("/runs", get(routes::query::list_runs))
-        // Declared before the parameterised route so "audit" is not captured
-        // as a service id and rejected as an invalid uuid.
         .route("/verify/audit", get(routes::verify::verify_audit))
         .route("/verify/{service_id}", get(routes::verify::verify_service))
         .route("/auth/login", post(routes::auth::login))
         .route("/auth/logout", post(routes::auth::logout))
+        .route(
+            "/users",
+            get(routes::users::list).post(routes::users::create),
+        )
+        .route(
+            "/users/{user_id}",
+            axum::routing::delete(routes::users::delete),
+        )
+        .route(
+            "/users/{user_id}/role",
+            axum::routing::put(routes::users::update_role),
+        )
+        .route(
+            "/users/{user_id}/sessions",
+            axum::routing::delete(routes::users::revoke_sessions),
+        )
+        .route(
+            "/users/{user_id}/memberships",
+            post(routes::users::add_membership),
+        )
+        .route(
+            "/users/{user_id}/memberships/{project_id}",
+            axum::routing::delete(routes::users::remove_membership),
+        )
         .with_state(state)
 }
 
-pub mod admin;
 pub mod audit;
 pub mod auth;
 pub mod capabilities;

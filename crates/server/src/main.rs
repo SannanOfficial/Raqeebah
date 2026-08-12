@@ -63,13 +63,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
 
-    if config.admin_token.is_none() {
-        tracing::warn!(
-            "ADMIN_TOKEN is not set; service registration is open to anyone who \
-             can reach this server — set it before exposing the server publicly"
-        );
-    }
-
     let signer = Arc::new(signer);
     let signer_worker =
         signer_worker::spawn(db_connection.clone(), integrity.clone(), signer.clone());

@@ -1,14 +1,14 @@
 use axum::Json;
 use axum::extract::State;
-use axum::http::HeaderMap;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::ServerState;
-use crate::admin::require_admin;
 use crate::audit::{self, AuditAction, AuditEntry};
+use crate::auth::Authenticated;
 use crate::error::{ApiError, ApiResult};
 use crate::keys;
+use crate::users::{Action, require};
 
 #[derive(Deserialize)]
 pub struct RegisterRequest {
@@ -26,10 +26,10 @@ pub struct RegisterResponse {
 
 pub async fn register(
     State(state): State<ServerState>,
-    headers: HeaderMap,
+    Authenticated(actor): Authenticated,
     Json(body): Json<RegisterRequest>,
 ) -> ApiResult<Json<RegisterResponse>> {
-    require_admin(&state, &headers)?;
+    require(actor.role, Action::ManageApiKeys)?;
 
     let project_name = body.project_name.trim();
     let process_name = body.process_name.trim();
@@ -82,8 +82,8 @@ pub async fn register(
     let outcome = audit::record(
         &mut tx,
         AuditEntry {
-            actor_id: None,
-            actor_email: None,
+            actor_id: Some(actor.id),
+            actor_email: Some(actor.email.clone()),
             action: AuditAction::RegisterService,
             target_id: service_id.to_string(),
             details: serde_json::json!({
@@ -102,6 +102,7 @@ pub async fn register(
         %service_id,
         %project_id,
         process_name,
+        actor = %actor.email,
         "service registered"
     );
 
