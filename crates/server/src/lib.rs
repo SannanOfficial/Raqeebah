@@ -22,7 +22,15 @@ pub struct ServerState {
 
 pub fn app(state: ServerState) -> Router {
     Router::new()
+        .route(
+            "/projects/{project_id}/services",
+            get(routes::services::list),
+        )
         .route("/services/register", post(routes::services::register))
+        .route(
+            "/services/{service_id}/revoke",
+            post(routes::services::revoke),
+        )
         .route(
             "/events",
             get(routes::query::list_events).post(routes::events::create),

@@ -5,7 +5,8 @@ use crate::error::{ApiError, ApiResult};
 use crate::keys;
 use crate::users::{Action, require};
 use axum::Json;
-use axum::extract::State;
+use axum::extract::{Path, State};
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -110,5 +111,115 @@ pub async fn register(
         project_id,
         api_key,
         warning: "This key is shown once and cannot be recovered. Store it now.",
+    }))
+}
+
+#[derive(Serialize)]
+pub struct ServiceRecord {
+    pub id: Uuid,
+    pub process_name: String,
+    pub revoked: bool,
+    pub created_at: DateTime<Utc>,
+}
+
+pub async fn list(
+    State(state): State<ServerState>,
+    Authenticated(actor): Authenticated,
+    Path(project_id): Path<Uuid>,
+) -> ApiResult<Json<Vec<ServiceRecord>>> {
+    crate::routes::query::authorise_project(&state, &actor, project_id).await?;
+
+    let rows: Vec<(Uuid, String, bool, DateTime<Utc>)> = sqlx::query_as(
+        "SELECT id, process_name, revoked, created_at FROM services \
+          WHERE project_id = $1 ORDER BY process_name",
+    )
+    .bind(project_id)
+    .fetch_all(&state.db)
+    .await?;
+
+    let services = rows
+        .into_iter()
+        .map(|(id, process_name, revoked, created_at)| ServiceRecord {
+            id,
+            process_name,
+            revoked,
+            created_at,
+        })
+        .collect();
+
+    Ok(Json(services))
+}
+
+#[derive(Deserialize)]
+pub struct RevokeRequest {
+    pub reason: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct RevokeResponse {
+    pub service_id: Uuid,
+    pub process_name: String,
+    pub revoked: bool,
+}
+
+pub async fn revoke(
+    State(state): State<ServerState>,
+    Authenticated(actor): Authenticated,
+    Path(service_id): Path<Uuid>,
+    Json(body): Json<RevokeRequest>,
+) -> ApiResult<Json<RevokeResponse>> {
+    require(actor.role, Action::RevokeService)?;
+
+    let row: Option<(String, bool)> =
+        sqlx::query_as("SELECT process_name, revoked FROM services WHERE id = $1")
+            .bind(service_id)
+            .fetch_optional(&state.db)
+            .await?;
+
+    let (process_name, already_revoked) = row.ok_or(ApiError::NotFound("service"))?;
+
+    if already_revoked {
+        return Err(ApiError::BadRequest(
+            "this service is already revoked".into(),
+        ));
+    }
+
+    let mut tx = state.db.begin().await?;
+
+    sqlx::query("UPDATE services SET revoked = TRUE, updated_at = now() WHERE id = $1")
+        .bind(service_id)
+        .execute(&mut *tx)
+        .await?;
+
+    let outcome = audit::record(
+        &mut tx,
+        AuditEntry {
+            actor_id: Some(actor.id),
+            actor_email: Some(actor.email.clone()),
+            action: AuditAction::RevokeService,
+            target_id: service_id.to_string(),
+            details: serde_json::json!({
+                "process_name": process_name,
+                "reason": body.reason,
+            }),
+        },
+    )
+    .await?;
+
+    tx.commit().await?;
+
+    state.signer_worker.notify_audit(outcome.sequence_number);
+
+    tracing::warn!(
+        %service_id,
+        process_name,
+        actor = %actor.email,
+        "service revoked"
+    );
+
+    Ok(Json(RevokeResponse {
+        service_id,
+        process_name,
+        revoked: true,
     }))
 }
