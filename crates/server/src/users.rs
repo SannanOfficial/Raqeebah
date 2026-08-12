@@ -101,6 +101,14 @@ pub fn validate_password(password: &str) -> ApiResult<()> {
     Ok(())
 }
 
+fn normalise_email(email: &str) -> ApiResult<String> {
+    let email = email.trim().to_lowercase();
+    if email.is_empty() || !email.contains('@') {
+        return Err(ApiError::BadRequest("a valid email is required".into()));
+    }
+    Ok(email)
+}
+
 pub async fn create_user(
     pool: &PgPool,
     email: &str,
@@ -108,11 +116,7 @@ pub async fn create_user(
     role: Role,
 ) -> ApiResult<Uuid> {
     validate_password(password)?;
-
-    let email = email.trim().to_lowercase();
-    if email.is_empty() || !email.contains('@') {
-        return Err(ApiError::BadRequest("a valid email is required".into()));
-    }
+    let email = normalise_email(email)?;
 
     let hash = hash_password(password)
         .map_err(|e| ApiError::Internal(anyhow::anyhow!("password hashing failed: {e}")))?;
@@ -150,6 +154,8 @@ pub async fn authenticate(pool: &PgPool, email: &str, password: &str) -> ApiResu
             .await?;
 
     let Some((id, email, password_hash, role)) = row else {
+        // Hash anyway so a missing account does not return measurably faster
+        // than a wrong password, which would allow enumerating valid emails.
         let _ = hash_password(password);
         return Err(ApiError::Unauthenticated);
     };
@@ -162,6 +168,98 @@ pub async fn authenticate(pool: &PgPool, email: &str, password: &str) -> ApiResu
         .ok_or_else(|| ApiError::Internal(anyhow::anyhow!("unknown role in database: {role}")))?;
 
     Ok(User { id, email, role })
+}
+
+/// Returns the current superadmin, if one exists.
+///
+/// Raqeebah allows exactly one. Uniqueness is enforced by the create and reset
+/// paths rather than a database constraint, since a partial unique index on
+/// role would block the reset flow's brief window where both exist.
+pub async fn find_superadmin(pool: &PgPool) -> ApiResult<Option<(Uuid, String)>> {
+    let row: Option<(Uuid, String)> =
+        sqlx::query_as("SELECT id, email FROM users WHERE role = 'superadmin' LIMIT 1")
+            .fetch_optional(pool)
+            .await?;
+
+    Ok(row)
+}
+
+/// Creates or replaces the superadmin, and records the change in the audit log.
+///
+/// This is the recovery path for a lost password, a departed operator, or a
+/// superadmin who has gone rogue. It is deliberately only reachable from the
+/// host — anyone with shell access can already edit the database directly, so
+/// this adds no new exposure while making the action auditable rather than
+/// invisible.
+///
+/// An existing superadmin is demoted to admin rather than deleted, so their
+/// history and any audit entries referencing them stay intact.
+pub async fn reset_superadmin(
+    pool: &PgPool,
+    email: &str,
+    password: &str,
+) -> ApiResult<(Uuid, Option<String>)> {
+    validate_password(password)?;
+    let email = normalise_email(email)?;
+
+    let hash = hash_password(password)
+        .map_err(|e| ApiError::Internal(anyhow::anyhow!("password hashing failed: {e}")))?;
+
+    let mut tx = pool.begin().await?;
+
+    let previous: Option<(Uuid, String)> =
+        sqlx::query_as("SELECT id, email FROM users WHERE role = 'superadmin' LIMIT 1")
+            .fetch_optional(&mut *tx)
+            .await?;
+
+    if let Some((previous_id, _)) = &previous {
+        sqlx::query("UPDATE users SET role = 'admin', updated_at = now() WHERE id = $1")
+            .bind(previous_id)
+            .execute(&mut *tx)
+            .await?;
+    }
+
+    // Upsert: the target may already exist as a viewer or admin being
+    // promoted, or may be entirely new.
+    let (id,): (Uuid,) = sqlx::query_as(
+        "INSERT INTO users (email, password_hash, role) VALUES ($1, $2, 'superadmin') \
+         ON CONFLICT (email) DO UPDATE SET \
+            password_hash = EXCLUDED.password_hash, \
+            role = 'superadmin', \
+            updated_at = now() \
+         RETURNING id",
+    )
+    .bind(&email)
+    .bind(&hash)
+    .fetch_one(&mut *tx)
+    .await?;
+
+    let previous_email = previous.map(|(_, e)| e);
+
+    let outcome = crate::audit::record(
+        &mut tx,
+        crate::audit::AuditEntry {
+            // The actor is whoever holds shell access, so they have no account.
+            actor_id: None,
+            actor_email: Some("cli".to_string()),
+            action: crate::audit::AuditAction::ResetSuperadmin,
+            target_id: id.to_string(),
+            details: serde_json::json!({
+                "new_superadmin": email,
+                "demoted": previous_email,
+            }),
+        },
+    )
+    .await?;
+
+    tx.commit().await?;
+
+    tracing::info!(
+        sequence_number = outcome.sequence_number,
+        "superadmin reset recorded in audit log"
+    );
+
+    Ok((id, previous_email))
 }
 
 #[cfg(test)]
@@ -211,5 +309,15 @@ mod tests {
     fn password_length_enforced() {
         assert!(validate_password("short").is_err());
         assert!(validate_password("long enough password").is_ok());
+    }
+
+    #[test]
+    fn email_normalisation() {
+        assert_eq!(
+            normalise_email("  Admin@Example.COM ").unwrap(),
+            "admin@example.com"
+        );
+        assert!(normalise_email("not-an-email").is_err());
+        assert!(normalise_email("").is_err());
     }
 }
