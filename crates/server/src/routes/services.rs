@@ -1,11 +1,14 @@
-use crate::ServerState;
-use crate::error::{ApiError, ApiResult};
-use crate::keys;
 use axum::Json;
 use axum::extract::State;
 use axum::http::HeaderMap;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
+
+use crate::ServerState;
+use crate::admin::require_admin;
+use crate::audit::{self, AuditAction, AuditEntry};
+use crate::error::{ApiError, ApiResult};
+use crate::keys;
 
 #[derive(Deserialize)]
 pub struct RegisterRequest {
@@ -26,7 +29,7 @@ pub async fn register(
     headers: HeaderMap,
     Json(body): Json<RegisterRequest>,
 ) -> ApiResult<Json<RegisterResponse>> {
-    check_admin_token(&state, &headers)?;
+    require_admin(&state, &headers)?;
 
     let project_name = body.project_name.trim();
     let process_name = body.process_name.trim();
@@ -42,6 +45,8 @@ pub async fn register(
 
     let mut tx = state.db.begin().await?;
 
+    // Upsert rather than insert so registering a second process under an
+    // existing project works without a separate project-creation call.
     let (project_id,): (Uuid,) = sqlx::query_as(
         "INSERT INTO projects (name) VALUES ($1) \
          ON CONFLICT (name) DO UPDATE SET updated_at = now() \
@@ -74,7 +79,24 @@ pub async fn register(
     .fetch_one(&mut *tx)
     .await?;
 
+    let outcome = audit::record(
+        &mut tx,
+        AuditEntry {
+            actor_id: None,
+            actor_email: None,
+            action: AuditAction::RegisterService,
+            target_id: service_id.to_string(),
+            details: serde_json::json!({
+                "project_name": project_name,
+                "process_name": process_name,
+            }),
+        },
+    )
+    .await?;
+
     tx.commit().await?;
+
+    state.signer_worker.notify_audit(outcome.sequence_number);
 
     tracing::info!(
         %service_id,
@@ -89,21 +111,4 @@ pub async fn register(
         api_key,
         warning: "This key is shown once and cannot be recovered. Store it now.",
     }))
-}
-
-fn check_admin_token(state: &ServerState, headers: &HeaderMap) -> ApiResult<()> {
-    let Some(expected) = state.config.admin_token.as_deref() else {
-        return Ok(());
-    };
-
-    let provided = headers
-        .get("x-admin-token")
-        .and_then(|v| v.to_str().ok())
-        .ok_or(ApiError::Unauthenticated)?;
-
-    if keys::hashes_match(&keys::hash_api_key(provided), &keys::hash_api_key(expected)) {
-        Ok(())
-    } else {
-        Err(ApiError::Forbidden)
-    }
 }

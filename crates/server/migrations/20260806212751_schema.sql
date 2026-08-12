@@ -129,18 +129,44 @@ CREATE TABLE tombstones (
 
 CREATE INDEX tombstones_event_idx ON tombstones (event_id);
 
+-- The audit log records who did what to the events, so it needs the same
+-- tamper-evidence the events themselves have. Without it, a superadmin could
+-- tombstone an event and delete the row recording that they did — the event
+-- chain would show content missing, but not who removed it.
+--
+-- A single global chain rather than one per service: audit entries are
+-- infrequent and unpartitioned, so there is no reason to split them.
+--
+-- actor_email is stored alongside user_id so an entry still names who acted
+-- after the user row is deleted and the foreign key nulls out.
 CREATE TABLE audit_log (
-    id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    user_id     UUID REFERENCES users(id) ON DELETE SET NULL,
-    action      TEXT NOT NULL,
-    target_id   TEXT NOT NULL,
-    details     JSONB NOT NULL DEFAULT '{}'::jsonb,
-    timestamp   TIMESTAMPTZ NOT NULL,
-    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+    id               UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    sequence_number  BIGINT NOT NULL UNIQUE,
+    user_id          UUID REFERENCES users(id) ON DELETE SET NULL,
+    actor_email      TEXT,
+    action           TEXT NOT NULL,
+    target_id        TEXT NOT NULL,
+    details          JSONB NOT NULL DEFAULT '{}'::jsonb,
+    content_hash     TEXT NOT NULL,
+    chain_hash       TEXT NOT NULL,
+    timestamp        TIMESTAMPTZ NOT NULL,
+    created_at       TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
 CREATE INDEX audit_log_user_id_idx   ON audit_log (user_id);
 CREATE INDEX audit_log_timestamp_idx ON audit_log (timestamp DESC);
+CREATE INDEX audit_log_action_idx    ON audit_log (action);
+
+CREATE TABLE audit_signatures (
+    id               UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    sequence_number  BIGINT NOT NULL UNIQUE,
+    chain_head       TEXT NOT NULL,
+    signature        TEXT NOT NULL,
+    public_key_id    TEXT NOT NULL,
+    signed_at        TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX audit_signatures_sequence_idx ON audit_signatures (sequence_number DESC);
 
 -- Analytics rollups, incremented during ingestion so charts never scan the
 -- events table. Each event contributes two rows: one bucketed on the
@@ -158,14 +184,22 @@ CREATE TABLE event_rollups (
 
 CREATE INDEX event_rollups_bucket_idx ON event_rollups (bucket_hour DESC);
 
--- Tombstoning: wipes content, preserves the hash chain, writes the audit
--- entry atomically. SECURITY DEFINER so the app role can call it without
--- holding UPDATE on events directly.
+-- Tombstoning wipes content and records the action atomically. The audit
+-- entry's chain fields are computed by the caller and passed in, so the chain
+-- logic lives in one place rather than being duplicated in SQL.
+--
+-- SECURITY DEFINER so the app role can call this without holding UPDATE on
+-- events directly — the privilege exists but cannot be exercised as a bare
+-- UPDATE, and the audit write cannot be skipped.
 CREATE OR REPLACE FUNCTION tombstone_event(
-    p_event_id  UUID,
-    p_event_ts  TIMESTAMPTZ,
-    p_actor_id  UUID,
-    p_reason    TEXT
+    p_event_id         UUID,
+    p_event_ts         TIMESTAMPTZ,
+    p_actor_id         UUID,
+    p_actor_email      TEXT,
+    p_reason           TEXT,
+    p_sequence_number  BIGINT,
+    p_content_hash     TEXT,
+    p_chain_hash       TEXT
 ) RETURNS VOID AS $$
 BEGIN
     UPDATE events
@@ -181,8 +215,14 @@ BEGIN
     INSERT INTO tombstones (event_id, event_ts, actor_id, reason)
     VALUES (p_event_id, p_event_ts, p_actor_id, p_reason);
 
-    INSERT INTO audit_log (user_id, action, target_id, details, timestamp)
-    VALUES (p_actor_id, 'tombstone_event', p_event_id::text,
-            jsonb_build_object('reason', p_reason), now());
+    INSERT INTO audit_log (
+        sequence_number, user_id, actor_email, action, target_id,
+        details, content_hash, chain_hash, timestamp
+    )
+    VALUES (
+        p_sequence_number, p_actor_id, p_actor_email, 'tombstone_event',
+        p_event_id::text, jsonb_build_object('reason', p_reason),
+        p_content_hash, p_chain_hash, now()
+    );
 END;
 $$ LANGUAGE plpgsql SECURITY DEFINER;

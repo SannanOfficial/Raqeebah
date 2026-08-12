@@ -7,17 +7,19 @@ use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
-/// Sign once a service accumulates this many unsigned events.
 const EVENTS_PER_SIGNATURE: i64 = 100;
-/// or once this long has passed since its last signature, whichever first.
 const MAX_SIGNATURE_INTERVAL: Duration = Duration::from_secs(5);
-/// How often the worker wakes to check the time-based condition.
 const TICK_INTERVAL: Duration = Duration::from_secs(1);
 
 #[derive(Debug, Clone, Copy)]
-pub struct WriteNotice {
-    pub service_id: Uuid,
-    pub sequence_number: i64,
+pub enum WriteNotice {
+    Event {
+        service_id: Uuid,
+        sequence_number: i64,
+    },
+    Audit {
+        sequence_number: i64,
+    },
 }
 
 #[derive(Clone)]
@@ -26,19 +28,26 @@ pub struct SignerHandle {
 }
 
 impl SignerHandle {
-    /// Non-blocking. A full channel means the worker is behind; dropping the
-    /// notice is safe because the next write for that service will trigger
-    /// signing anyway, and the periodic tick catches it regardless.
     pub fn notify(&self, service_id: Uuid, sequence_number: i64) {
         if self
             .tx
-            .try_send(WriteNotice {
+            .try_send(WriteNotice::Event {
                 service_id,
                 sequence_number,
             })
             .is_err()
         {
             tracing::debug!(%service_id, "signer queue full; notice dropped");
+        }
+    }
+
+    pub fn notify_audit(&self, sequence_number: i64) {
+        if self
+            .tx
+            .try_send(WriteNotice::Audit { sequence_number })
+            .is_err()
+        {
+            tracing::warn!(sequence_number, "signer queue full; audit notice dropped");
         }
     }
 }
@@ -50,6 +59,22 @@ struct Pending {
 }
 
 impl Pending {
+    fn due(&self) -> bool {
+        let unsigned = self.latest_sequence - self.last_signed_sequence;
+        if unsigned <= 0 {
+            return false;
+        }
+        unsigned >= EVENTS_PER_SIGNATURE || self.last_signed_at.elapsed() >= MAX_SIGNATURE_INTERVAL
+    }
+}
+
+struct AuditPending {
+    latest_sequence: i64,
+    last_signed_sequence: i64,
+    last_signed_at: Instant,
+}
+
+impl AuditPending {
     fn due(&self) -> bool {
         let unsigned = self.latest_sequence - self.last_signed_sequence;
         if unsigned <= 0 {
@@ -72,6 +97,7 @@ async fn run(
     signer: Arc<Signer_>,
 ) {
     let mut pending: HashMap<Uuid, Pending> = HashMap::new();
+    let mut audit_pending: Option<AuditPending> = None;
     let mut ticker = tokio::time::interval(TICK_INTERVAL);
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 
@@ -89,16 +115,32 @@ async fn run(
                     return;
                 };
 
-                let entry = pending.entry(notice.service_id).or_insert_with(|| Pending {
-                    latest_sequence: notice.sequence_number,
-                    // Seeded on first sign; assume nothing signed yet.
-                    last_signed_sequence: 0,
-                    last_signed_at: Instant::now(),
-                });
-                entry.latest_sequence = entry.latest_sequence.max(notice.sequence_number);
+                match notice {
+                    WriteNotice::Event { service_id, sequence_number } => {
+                        let entry = pending.entry(service_id).or_insert_with(|| Pending {
+                            latest_sequence: sequence_number,
+                            last_signed_sequence: 0,
+                            last_signed_at: Instant::now(),
+                        });
+                        entry.latest_sequence = entry.latest_sequence.max(sequence_number);
 
-                if entry.due() {
-                    sign_service(&pg, &integrity, &signer, notice.service_id, &mut pending).await;
+                        if entry.due() {
+                            sign_service(&pg, &integrity, &signer, service_id, &mut pending).await;
+                        }
+                    }
+
+                    WriteNotice::Audit { sequence_number } => {
+                        let entry = audit_pending.get_or_insert(AuditPending {
+                            latest_sequence: sequence_number,
+                            last_signed_sequence: 0,
+                            last_signed_at: Instant::now(),
+                        });
+                        entry.latest_sequence = entry.latest_sequence.max(sequence_number);
+
+                        if entry.due() {
+                            sign_audit(&pg, &signer, &mut audit_pending).await;
+                        }
+                    }
                 }
             }
 
@@ -111,6 +153,10 @@ async fn run(
 
                 for service_id in due {
                     sign_service(&pg, &integrity, &signer, service_id, &mut pending).await;
+                }
+
+                if audit_pending.as_ref().is_some_and(|p| p.due()) {
+                    sign_audit(&pg, &signer, &mut audit_pending).await;
                 }
             }
         }
@@ -177,4 +223,49 @@ async fn sign_service(
     }
 
     tracing::debug!(%service_id, sequence_number, "chain head signed");
+}
+
+async fn sign_audit(pg: &PgPool, signer: &Signer_, pending: &mut Option<AuditPending>) {
+    let head: Result<Option<(i64, String)>, _> = sqlx::query_as(
+        "SELECT sequence_number, chain_hash FROM audit_log \
+          ORDER BY sequence_number DESC LIMIT 1",
+    )
+    .fetch_optional(pg)
+    .await;
+
+    let (sequence_number, chain_head) = match head {
+        Ok(Some(row)) => row,
+        Ok(None) => return,
+        Err(e) => {
+            tracing::error!(error = %e, "could not read audit chain head for signing");
+            return;
+        }
+    };
+
+    let signature = signer.sign(&chain_head);
+
+    let result = sqlx::query(
+        "INSERT INTO audit_signatures \
+            (sequence_number, chain_head, signature, public_key_id) \
+         VALUES ($1, $2, $3, $4) \
+         ON CONFLICT (sequence_number) DO NOTHING",
+    )
+    .bind(sequence_number)
+    .bind(&chain_head)
+    .bind(&signature)
+    .bind(signer.key_id())
+    .execute(pg)
+    .await;
+
+    if let Err(e) = result {
+        tracing::error!(error = %e, "failed to store audit chain signature");
+        return;
+    }
+
+    if let Some(entry) = pending {
+        entry.last_signed_sequence = sequence_number;
+        entry.last_signed_at = Instant::now();
+    }
+
+    tracing::debug!(sequence_number, "audit chain head signed");
 }

@@ -29,11 +29,15 @@ pub fn app(state: ServerState) -> Router {
         )
         .route("/events/batch", post(routes::events::create_batch))
         .route("/runs", get(routes::query::list_runs))
+        // Declared before the parameterised route so "audit" is not captured
+        // as a service id and rejected as an invalid uuid.
+        .route("/verify/audit", get(routes::verify::verify_audit))
         .route("/verify/{service_id}", get(routes::verify::verify_service))
         .with_state(state)
 }
 
 pub mod admin;
+pub mod audit;
 pub mod auth;
 pub mod capabilities;
 pub mod chain;
