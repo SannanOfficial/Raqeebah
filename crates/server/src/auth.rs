@@ -1,9 +1,13 @@
 use crate::ServerState;
 use crate::error::ApiError;
 use crate::keys;
+use crate::sessions;
+use crate::users::{Role, User};
 use axum::body::Bytes;
-use axum::extract::{FromRequest, Request};
+use axum::extract::{FromRequest, FromRequestParts, Request};
 use axum::http::HeaderMap;
+use axum::http::request::Parts;
+use axum_extra::extract::CookieJar;
 use chrono::Utc;
 use hmac::{Hmac, KeyInit, Mac};
 use serde::de::DeserializeOwned;
@@ -12,12 +16,7 @@ use uuid::Uuid;
 
 type HmacSha256 = Hmac<Sha256>;
 
-/// How far a request timestamp may drift before it is rejected. A captured
-/// request becomes unusable once this window passes, which is what stops
-/// replay attacks.
 const MAX_DRIFT_SECONDS: i64 = 60;
-/// Tighter allowance for future-dated requests, since only clock skew should
-/// produce them.
 const MAX_FUTURE_DRIFT_SECONDS: i64 = 5;
 
 pub struct AuthenticatedService<T> {
@@ -34,7 +33,6 @@ where
 
     async fn from_request(req: Request, state: &ServerState) -> Result<Self, Self::Rejection> {
         let headers = req.headers().clone();
-
         let service_id = parse_uuid_header(&headers, "x-service-id")?;
         let timestamp = parse_timestamp_header(&headers)?;
         let signature = header_str(&headers, "x-signature")?.to_string();
@@ -128,4 +126,29 @@ fn verify_signature(
     } else {
         Err(ApiError::BadSignature)
     }
+}
+
+pub struct Authenticated(pub User);
+
+impl FromRequestParts<ServerState> for Authenticated {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &ServerState,
+    ) -> Result<Self, Self::Rejection> {
+        let jar = CookieJar::from_headers(&parts.headers);
+
+        let cookie = jar
+            .get(sessions::COOKIE_NAME)
+            .ok_or(ApiError::Unauthenticated)?;
+
+        let user = sessions::resolve(&state.db, cookie.value()).await?;
+
+        Ok(Authenticated(user))
+    }
+}
+
+pub fn sees_all_projects(role: Role) -> bool {
+    matches!(role, Role::Admin | Role::Superadmin)
 }

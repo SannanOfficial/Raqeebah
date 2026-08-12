@@ -1,19 +1,29 @@
 use axum::Json;
 use axum::extract::{Path, State};
-use axum::http::HeaderMap;
 use uuid::Uuid;
 
 use crate::ServerState;
-use crate::admin::require_admin;
-use crate::error::ApiResult;
+use crate::auth::Authenticated;
+use crate::error::{ApiError, ApiResult};
+use crate::routes::query::authorise_project;
+use crate::users::{Action, require};
 use crate::verify::{self, AuditVerificationReport, VerificationReport};
 
 pub async fn verify_service(
     State(state): State<ServerState>,
-    headers: HeaderMap,
+    Authenticated(user): Authenticated,
     Path(service_id): Path<Uuid>,
 ) -> ApiResult<Json<VerificationReport>> {
-    require_admin(&state, &headers)?;
+    require(user.role, Action::VerifyChain)?;
+
+    let project: Option<(Uuid,)> = sqlx::query_as("SELECT project_id FROM services WHERE id = $1")
+        .bind(service_id)
+        .fetch_optional(&state.db)
+        .await?;
+
+    let (project_id,) = project.ok_or(ApiError::NotFound("service"))?;
+
+    authorise_project(&state, &user, project_id).await?;
 
     let report =
         verify::verify_service(&state.db, &state.integrity, &state.signer, service_id).await?;
@@ -33,9 +43,9 @@ pub async fn verify_service(
 
 pub async fn verify_audit(
     State(state): State<ServerState>,
-    headers: HeaderMap,
+    Authenticated(user): Authenticated,
 ) -> ApiResult<Json<AuditVerificationReport>> {
-    require_admin(&state, &headers)?;
+    require(user.role, Action::ManageUsers)?;
 
     let report = verify::verify_audit_log(&state.db, &state.signer).await?;
 

@@ -1,6 +1,5 @@
 use axum::Json;
 use axum::extract::{Query, State};
-use axum::http::HeaderMap;
 use chrono::{DateTime, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -8,17 +7,13 @@ use sqlx::QueryBuilder;
 use uuid::Uuid;
 
 use crate::ServerState;
-use crate::admin::require_admin;
+use crate::auth::{Authenticated, sees_all_projects};
 use crate::error::{ApiError, ApiResult};
+use crate::users::{Action, User, require};
 
 const MAX_LIMIT: i64 = 500;
 const DEFAULT_LIMIT: i64 = 100;
-/// How far back a query reaches when no `from` is given. Searching all
-/// history is available but must be asked for — the default keeps queries
-/// inside the partition-pruning fast path.
 const DEFAULT_LOOKBACK_DAYS: i64 = 30;
-
-/// Minimum length for any text search.
 const MIN_SEARCH_LENGTH: usize = 3;
 
 const VALID_STATUSES: [&str; 4] = ["init", "success", "failure", "log"];
@@ -107,8 +102,6 @@ fn build_tsquery(raw: &str) -> ApiResult<String> {
         ));
     }
 
-    // The last word gets a prefix marker so a partially-typed term still
-    // matches: "connect" finds "connected" and "connecting".
     let last = words.len() - 1;
     let terms: Vec<String> = words
         .iter()
@@ -132,6 +125,29 @@ fn build_like_pattern(raw: &str) -> String {
             .replace('%', "\\%")
             .replace('_', "\\_")
     )
+}
+
+pub(crate) async fn authorise_project(
+    state: &ServerState,
+    user: &User,
+    project_id: Uuid,
+) -> ApiResult<()> {
+    require(user.role, Action::ViewEvents)?;
+
+    if sees_all_projects(user.role) {
+        return Ok(());
+    }
+
+    let member: Option<(Uuid,)> = sqlx::query_as(
+        "SELECT project_id FROM project_memberships \
+          WHERE user_id = $1 AND project_id = $2",
+    )
+    .bind(user.id)
+    .bind(project_id)
+    .fetch_optional(&state.db)
+    .await?;
+
+    member.map(|_| ()).ok_or(ApiError::NotFound("project"))
 }
 
 #[derive(Deserialize)]
@@ -174,10 +190,10 @@ pub struct EventPage {
 
 pub async fn list_events(
     State(state): State<ServerState>,
-    headers: HeaderMap,
+    Authenticated(user): Authenticated,
     Query(params): Query<EventQuery>,
 ) -> ApiResult<Json<EventPage>> {
-    require_admin(&state, &headers)?;
+    authorise_project(&state, &user, params.project_id).await?;
 
     if let Some(status) = &params.status {
         if !VALID_STATUSES.contains(&status.as_str()) {
@@ -379,10 +395,10 @@ pub struct RunPage {
 
 pub async fn list_runs(
     State(state): State<ServerState>,
-    headers: HeaderMap,
+    Authenticated(user): Authenticated,
     Query(params): Query<RunQuery>,
 ) -> ApiResult<Json<RunPage>> {
-    require_admin(&state, &headers)?;
+    authorise_project(&state, &user, params.project_id).await?;
 
     if let Some(outcome) = &params.outcome {
         if !VALID_OUTCOMES.contains(&outcome.as_str()) {
