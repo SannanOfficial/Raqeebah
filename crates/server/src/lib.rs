@@ -23,12 +23,17 @@ pub struct ServerState {
 pub fn app(state: ServerState) -> Router {
     Router::new()
         .route("/services/register", post(routes::services::register))
-        .route("/events", post(routes::events::create))
+        .route(
+            "/events",
+            get(routes::query::list_events).post(routes::events::create),
+        )
         .route("/events/batch", post(routes::events::create_batch))
+        .route("/runs", get(routes::query::list_runs))
         .route("/verify/{service_id}", get(routes::verify::verify_service))
         .with_state(state)
 }
 
+pub mod admin;
 pub mod auth;
 pub mod capabilities;
 pub mod chain;

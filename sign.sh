@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-SERVICE_ID="2a417e54-e27f-4f97-beec-1ade8dcf1ed3"
-API_KEY="rqb_13e453cf87c5f661d4fab0c1211666baf3c80a6f543572701bca09ff3c8a81bd"
+SERVICE_ID="f01b33a9-ba15-4826-8a65-5c622a7c1784"
+API_KEY="rqb_ce7de876f3d2c68b13b2d5c13d6e475611ff07132082cf7e735682cc1ed810ce"
 
 BODY="$1"
 PATH_SUFFIX="${2:-/events}"

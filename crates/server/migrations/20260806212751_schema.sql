@@ -80,6 +80,11 @@ CREATE UNIQUE INDEX one_lifecycle_event_per_run
 CREATE INDEX events_run_id_idx        ON events (run_id);
 CREATE INDEX events_service_id_idx    ON events (service_id);
 CREATE INDEX events_timestamp_idx     ON events (timestamp DESC);
+-- Partitioning is keyed on the sender's timestamp, so a query ordered by
+-- receipt time cannot prune partitions and must scan each one in range.
+-- This index keeps that path an index scan per partition rather than a
+-- sequential scan.
+CREATE INDEX events_created_at_idx    ON events (created_at DESC);
 CREATE INDEX events_metadata_idx      ON events USING GIN (metadata);
 CREATE INDEX events_search_vector_idx ON events USING GIN (search_vector);
 CREATE INDEX events_chain_idx         ON events (service_id, sequence_number);
