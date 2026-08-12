@@ -1,0 +1,218 @@
+"use client";
+
+import { useActionState, useState } from "react";
+import { useFormStatus } from "react-dom";
+import { CheckIcon, CopyIcon, KeyRoundIcon } from "lucide-react";
+
+import { register, type RegisterState } from "@/actions/services";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog";
+
+function SubmitButton() {
+  const { pending } = useFormStatus();
+  return (
+    <Button type="submit" variant="default" disabled={pending}>
+      {pending ? "Registering…" : "Register service"}
+    </Button>
+  );
+}
+
+export function RegisterServiceDialog({
+  projectName,
+}: {
+  projectName: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const [state, formAction] = useActionState<RegisterState, FormData>(
+    register,
+    {},
+  );
+
+  function onOpenChange(next: boolean) {
+    // Once a key exists, the dialog is the only place it will ever be shown.
+    // Closing it must be a deliberate act, handled by the reveal panel.
+    if (!next && state.apiKey) return;
+    setOpen(next);
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogTrigger asChild>
+        <Button variant="default" size="sm">
+          Register service
+        </Button>
+      </DialogTrigger>
+
+      <DialogContent
+        showCloseButton={!state.apiKey}
+        onEscapeKeyDown={(e) => state.apiKey && e.preventDefault()}
+        onPointerDownOutside={(e) => state.apiKey && e.preventDefault()}
+        onInteractOutside={(e) => state.apiKey && e.preventDefault()}
+      >
+        {state.apiKey ? (
+          <KeyReveal
+            apiKey={state.apiKey}
+            processName={state.processName ?? "the service"}
+            onDone={() => {
+              setOpen(false);
+              // The action state keeps the key until the component unmounts;
+              // a full reload is the simplest way to be sure it is gone.
+              window.location.reload();
+            }}
+          />
+        ) : (
+          <form action={formAction}>
+            <DialogHeader>
+              <DialogTitle>Register a service</DialogTitle>
+              <DialogDescription>
+                A service is one process that sends events. It gets its own API
+                key and its own hash chain.
+              </DialogDescription>
+            </DialogHeader>
+
+            <div className="my-4 space-y-3">
+              <div className="space-y-1.5">
+                <Label htmlFor="project_name" className="rq-label text-[0.625rem]">
+                  Project
+                </Label>
+                <Input
+                  id="project_name"
+                  name="project_name"
+                  defaultValue={projectName}
+                  required
+                />
+                <p className="text-xs text-muted-foreground">
+                  Naming a project that does not exist creates it.
+                </p>
+              </div>
+
+              <div className="space-y-1.5">
+                <Label htmlFor="process_name" className="rq-label text-[0.625rem]">
+                  Process name
+                </Label>
+                <Input
+                  id="process_name"
+                  name="process_name"
+                  placeholder="billing-worker"
+                  required
+                  autoFocus
+                />
+              </div>
+
+              {state.error ? (
+                <p role="alert" className="text-sm text-danger">
+                  {state.error}
+                </p>
+              ) : null}
+            </div>
+
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={() => setOpen(false)}
+              >
+                Cancel
+              </Button>
+              <SubmitButton />
+            </DialogFooter>
+          </form>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/**
+ * The one moment the API key is visible.
+ *
+ * The server stores only a hash, so there is no "show it again" — losing it
+ * means registering a new service. Dismissal is therefore gated behind an
+ * explicit acknowledgement, and every accidental route out of the dialog
+ * (escape, the close button, clicking away) is disabled while it is open.
+ */
+function KeyReveal({
+  apiKey,
+  processName,
+  onDone,
+}: {
+  apiKey: string;
+  processName: string;
+  onDone: () => void;
+}) {
+  const [copied, setCopied] = useState(false);
+  const [acknowledged, setAcknowledged] = useState(false);
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(apiKey);
+      setCopied(true);
+    } catch {
+      // Clipboard refused; the key is selectable on screen.
+    }
+  }
+
+  return (
+    <>
+      <DialogHeader>
+        <DialogTitle className="flex items-center gap-2">
+          <KeyRoundIcon className="size-4 text-flood" aria-hidden />
+          API key for {processName}
+        </DialogTitle>
+        <DialogDescription>
+          Shown once. Only a hash is stored, so this cannot be recovered — if it
+          is lost, the service has to be registered again.
+        </DialogDescription>
+      </DialogHeader>
+
+      <div className="my-4 min-w-0">
+        <div className="flex items-stretch border border-flood">
+          {/* Wrapped rather than scrolled: this is the only time the key is
+              visible, so all of it should be, without anyone having to
+              discover a scrollbar. */}
+          <code className="rq-data min-w-0 flex-1 p-2.5 text-xs break-all">
+            {apiKey}
+          </code>
+          <button
+            type="button"
+            onClick={copy}
+            className="flex shrink-0 items-center gap-1.5 self-stretch border-l border-flood bg-flood px-3 text-xs text-on-flood transition-opacity hover:opacity-90"
+          >
+            {copied ? (
+              <CheckIcon className="size-3.5" aria-hidden />
+            ) : (
+              <CopyIcon className="size-3.5" aria-hidden />
+            )}
+            {copied ? "Copied" : "Copy"}
+          </button>
+        </div>
+
+        <label className="mt-4 flex cursor-pointer items-start gap-2.5 text-sm">
+          <Checkbox
+            checked={acknowledged}
+            onCheckedChange={(v) => setAcknowledged(v === true)}
+            className="mt-0.5"
+          />
+          <span>I have stored this key somewhere safe.</span>
+        </label>
+      </div>
+
+      <DialogFooter>
+        <Button variant="default" disabled={!acknowledged} onClick={onDone}>
+          Done
+        </Button>
+      </DialogFooter>
+    </>
+  );
+}

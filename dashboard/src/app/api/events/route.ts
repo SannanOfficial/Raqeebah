@@ -1,0 +1,53 @@
+import { NextResponse, type NextRequest } from "next/server";
+
+import { apiFetch } from "@/lib/api/client";
+import type { EventPage } from "@/lib/api/types";
+
+/**
+ * Serves additional pages to the client table.
+ *
+ * A Route Handler rather than a Server Action: Next dispatches Server Actions
+ * one at a time per client, so a reader clicking "load more" three times would
+ * have the third request queue behind the first two. Pagination is a read, and
+ * reads should not serialise.
+ *
+ * Server Components still call the API directly — routing their reads through
+ * here would add an HTTP hop for nothing.
+ */
+export async function GET(request: NextRequest) {
+  const params = request.nextUrl.searchParams;
+
+  const projectId = params.get("project_id");
+  if (!projectId) {
+    return NextResponse.json(
+      { error: "bad_request", message: "project_id is required" },
+      { status: 400 },
+    );
+  }
+
+  const query: Record<string, string | undefined> = {
+    project_id: projectId,
+    service_id: params.get("service") ?? undefined,
+    run_id: params.get("run") ?? undefined,
+    status: params.get("status") ?? undefined,
+    search: params.get("q") ?? undefined,
+    contains: params.get("contains") ?? undefined,
+    metadata: params.get("metadata") ?? undefined,
+    from: params.get("from") ?? undefined,
+    to: params.get("to") ?? undefined,
+    time_source: params.get("time") ?? undefined,
+    cursor: params.get("cursor") ?? undefined,
+    limit: params.get("limit") ?? undefined,
+  };
+
+  const result = await apiFetch<EventPage>("/events", { query });
+
+  if (!result.ok) {
+    return NextResponse.json(
+      { error: result.code, message: result.message },
+      { status: result.status || 500 },
+    );
+  }
+
+  return NextResponse.json(result.data);
+}

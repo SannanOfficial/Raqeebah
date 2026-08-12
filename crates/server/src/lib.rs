@@ -22,10 +22,13 @@ pub struct ServerState {
 
 pub fn app(state: ServerState) -> Router {
     Router::new()
+        .route("/projects", get(routes::projects::list))
         .route(
             "/projects/{project_id}/services",
             get(routes::services::list),
         )
+        .route("/analytics", get(routes::analytics::overview))
+        .route("/audit", get(routes::audit::list))
         .route("/services/register", post(routes::services::register))
         .route(
             "/services/{service_id}/revoke",
@@ -45,6 +48,7 @@ pub fn app(state: ServerState) -> Router {
         .route("/verify/{service_id}", get(routes::verify::verify_service))
         .route("/auth/login", post(routes::auth::login))
         .route("/auth/logout", post(routes::auth::logout))
+        .route("/auth/me", get(routes::auth::me))
         .route(
             "/users",
             get(routes::users::list).post(routes::users::create),

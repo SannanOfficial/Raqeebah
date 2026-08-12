@@ -1,0 +1,227 @@
+/**
+ * The wire format of the Raqeebah server, mirrored by hand.
+ *
+ * Source of truth is `crates/server/src/routes/*.rs` and `verify.rs`. These
+ * are hand-maintained because there is no schema export yet; if the two drift,
+ * the Rust struct wins. Generating them from `crates/contracts` with `ts-rs`
+ * would remove that risk and is worth doing once the shape settles.
+ *
+ * Every timestamp is an RFC 3339 string, not a Date — JSON has no date type,
+ * and parsing at the boundary would hide which fields are actually strings.
+ */
+
+export type Role = "viewer" | "admin" | "superadmin";
+
+export const ROLES: readonly Role[] = ["viewer", "admin", "superadmin"];
+
+/**
+ * `init`, `success` and `failure` are lifecycle transitions, at most one of
+ * each per run. `log` is unbounded content.
+ */
+export type EventStatus = "init" | "success" | "failure" | "log";
+
+export const EVENT_STATUSES: readonly EventStatus[] = [
+  "init",
+  "log",
+  "success",
+  "failure",
+];
+
+/**
+ * `open` means no terminal event has arrived. That may mean still running,
+ * abandoned, or a long-lived process that never terminates — the data cannot
+ * distinguish them, so neither should the UI.
+ */
+export type RunOutcome = "succeeded" | "failed" | "open";
+
+export const RUN_OUTCOMES: readonly RunOutcome[] = [
+  "succeeded",
+  "failed",
+  "open",
+];
+
+/**
+ * Which timestamp to filter and order by.
+ *
+ * `sender` is what the client claimed; `received` is when the server got it.
+ * Neither is evidentiary — the sender's clock is untrusted, and receipt time
+ * only bounds when the server learned of the event. Sequence and chain are
+ * what carry weight.
+ */
+export type TimeSource = "sender" | "received";
+
+export interface ProjectRecord {
+  id: string;
+  name: string;
+  created_at: string;
+  service_count: number;
+}
+
+export interface Identity {
+  id: string;
+  email: string;
+  role: Role;
+}
+
+export interface LoginResponse {
+  email: string;
+  role: Role;
+  expires_at: string;
+}
+
+export interface ServiceRecord {
+  id: string;
+  process_name: string;
+  revoked: boolean;
+  created_at: string;
+}
+
+export interface RegisterServiceResponse {
+  service_id: string;
+  project_id: string;
+  /** Shown once. Only its hash is stored, so it cannot be recovered. */
+  api_key: string;
+  warning: string;
+}
+
+export interface RevokeServiceResponse {
+  service_id: string;
+  process_name: string;
+  revoked: boolean;
+}
+
+export interface EventRecord {
+  id: string;
+  service_id: string;
+  run_id: string;
+  sequence_number: number;
+  status: EventStatus;
+  /**
+   * Null for two different reasons, and conflating them misrepresents the
+   * record: lifecycle events legitimately carry no message, and a tombstoned
+   * event has had its content destroyed. `tombstoned` is the only signal for
+   * the second.
+   */
+  message: string | null;
+  line_count: number;
+  metadata: Record<string, unknown>;
+  timestamp: string;
+  created_at: string;
+  tombstoned: boolean;
+}
+
+export interface EventPage {
+  events: EventRecord[];
+  /** Opaque `<micros>_<uuid>`. Keyset and forward-only. */
+  next_cursor: string | null;
+}
+
+export interface RunRecord {
+  run_id: string;
+  service_id: string;
+  outcome: RunOutcome;
+  event_count: number;
+  log_count: number;
+  /** The `init` event's time. Null for runs that never emitted one. */
+  started_at: string | null;
+  first_event_at: string;
+  last_event_at: string;
+}
+
+export interface RunPage {
+  runs: RunRecord[];
+  next_cursor: string | null;
+}
+
+export interface UserRecord {
+  id: string;
+  email: string;
+  role: Role;
+  created_at: string;
+}
+
+export interface AuditRecord {
+  sequence_number: number;
+  /** Null for actions taken from the host CLI, which has no account. */
+  actor_email: string | null;
+  action: string;
+  target_id: string;
+  details: Record<string, unknown>;
+  timestamp: string;
+}
+
+export interface AuditPage {
+  entries: AuditRecord[];
+  next_cursor: number | null;
+}
+
+export interface RollupBucket {
+  bucket_hour: string;
+  status: EventStatus;
+  event_count: number;
+}
+
+export interface AnalyticsResponse {
+  buckets: RollupBucket[];
+  from: string;
+  to: string | null;
+  bucket_source: TimeSource;
+}
+
+export interface TombstoneResponse {
+  event_id: string;
+  sequence_number: number;
+  audit_sequence_number: number;
+}
+
+/**
+ * What verification found. Serde tags this with `kind`, so it is a
+ * discriminated union rather than a bag of optional fields.
+ */
+export type Finding =
+  | {
+      kind: "content_hash_mismatch";
+      sequence_number: number;
+      expected: string;
+      stored: string;
+    }
+  | {
+      kind: "chain_hash_mismatch";
+      sequence_number: number;
+      expected: string;
+      stored: string;
+    }
+  | { kind: "sequence_gap"; after: number; next: number }
+  | { kind: "invalid_signature"; sequence_number: number }
+  | {
+      kind: "signature_head_mismatch";
+      sequence_number: number;
+      signed_head: string;
+      actual_head: string;
+    }
+  | { kind: "truncated"; checkpoint: number; actual: number }
+  | {
+      kind: "unknown_signing_key";
+      sequence_number: number;
+      public_key_id: string;
+    };
+
+export interface VerificationReport {
+  service_id: string;
+  events_checked: number;
+  signatures_checked: number;
+  findings: Finding[];
+  verified: boolean;
+}
+
+export interface AuditVerificationReport {
+  entries_checked: number;
+  signatures_checked: number;
+  findings: Finding[];
+  verified: boolean;
+}
+
+export interface OkResponse {
+  ok: boolean;
+  sessions_ended?: number;
+}

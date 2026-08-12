@@ -1,0 +1,289 @@
+@import "tailwindcss";
+
+/* ---------------------------------------------------------------------------
+   Layer 1 — the tokens. The single source of truth.
+
+   Five are inherited verbatim from website/src/app/globals.css so the two
+   products are visibly the same system. Six are added, because a dense tool
+   needs a surface to separate rows from ground, and needs to say "this failed"
+   in a way a reader can scan.
+
+   Contrast is checked against the ground of each scheme and recorded beside
+   the value. Anything used as small text clears 4.5:1 in BOTH schemes.
+   --------------------------------------------------------------------------- */
+
+:root {
+  color-scheme: light;
+
+  --rq-paper: #f4f4f2;
+  --rq-surface: #eceae7;
+  --rq-ink: #0b0b0c; /* 17.9:1 on paper */
+  --rq-muted: #5e5e5c; /*  5.9:1 */
+  --rq-rule: #c9c9c4;
+  --rq-flood: #1f23db; /*  8.2:1 — but see the rule below */
+  --rq-danger: #b3261e; /*  5.9:1 */
+  --rq-success: #146c3f; /*  5.9:1 */
+
+  /* Knocked-out text. Fixed near-white in both schemes — NOT var(--rq-paper),
+     which inverts to near-black in dark and drops flood to 3.58:1. That is a
+     live bug on the website's .rq-plate-tab; do not reproduce it here. */
+  --rq-on-flood: #f4f4f2; /*  8.2:1 light / 5.0:1 dark */
+  --rq-on-danger: #f4f4f2;
+  --rq-on-success: #f4f4f2;
+
+  /* The de-emphasis fill for chart volume. Its own token rather than reusing
+     the muted text colour, because the two are solving different problems and
+     the dark value had to be re-stepped: against --rq-danger the text grey
+     separates by only ΔE 5.8 under protanopia, which is below the floor. This
+     value reaches 14.4. */
+  --rq-chart-volume: #5e5e5c;
+
+  background-color: var(--rq-paper);
+}
+
+/* The system preference, unless the reader has explicitly asked for light. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+
+    --rq-paper: #0b0b0c;
+    --rq-surface: #161618;
+    --rq-ink: #f4f4f2; /* 17.9:1 */
+    --rq-muted: #9a9a97; /*  7.0:1 */
+    --rq-rule: #2a2a2e;
+    --rq-flood: #4a4eff; /*  3.6:1 — large type, rules and marks only */
+    --rq-danger: #ff7a6d; /*  7.7:1 */
+    --rq-success: #46c882; /*  9.2:1 */
+
+    --rq-on-flood: #f4f4f2;
+    --rq-on-danger: #0b0b0c;
+    --rq-on-success: #0b0b0c;
+
+    --rq-chart-volume: #6a6a72;
+  }
+}
+
+/* An explicit choice, which beats the system either way. */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  --rq-paper: #0b0b0c;
+  --rq-surface: #161618;
+  --rq-ink: #f4f4f2;
+  --rq-muted: #9a9a97;
+  --rq-rule: #2a2a2e;
+  --rq-flood: #4a4eff;
+  --rq-danger: #ff7a6d;
+  --rq-success: #46c882;
+
+  --rq-on-flood: #f4f4f2;
+  --rq-on-danger: #0b0b0c;
+  --rq-on-success: #0b0b0c;
+
+  --rq-chart-volume: #6a6a72;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+/* ---------------------------------------------------------------------------
+   Layer 2 — shadcn's vocabulary, as pure aliases.
+
+   Because these only ever point at Layer 1, dark mode needs no duplication
+   here: the rq tokens flip and every shadcn token follows. Redefining any of
+   these inside a dark block would silently break that.
+
+   One name collides. The website maps `muted` to a foreground grey; shadcn
+   means a background surface, with `muted-foreground` as the grey. They cannot
+   both own it, and shadcn wins because vendored components depend on it — so
+   in this app `bg-muted` is a surface and grey text is `text-muted-foreground`.
+   --------------------------------------------------------------------------- */
+
+:root {
+  --background: var(--rq-paper);
+  --foreground: var(--rq-ink);
+
+  /* Flat by design: cards and popovers sit on the same ground and are
+     separated by a rule, not by elevation. */
+  --card: var(--rq-paper);
+  --card-foreground: var(--rq-ink);
+  --popover: var(--rq-paper);
+  --popover-foreground: var(--rq-ink);
+
+  --primary: var(--rq-flood);
+  --primary-foreground: var(--rq-on-flood);
+
+  --secondary: var(--rq-surface);
+  --secondary-foreground: var(--rq-ink);
+  --muted: var(--rq-surface);
+  --muted-foreground: var(--rq-muted);
+  --accent: var(--rq-surface);
+  --accent-foreground: var(--rq-ink);
+
+  --destructive: var(--rq-danger);
+  --destructive-foreground: var(--rq-on-danger);
+
+  --border: var(--rq-rule);
+  --input: var(--rq-rule);
+  --ring: var(--rq-flood);
+
+  --radius: 0rem;
+}
+
+/* ---------------------------------------------------------------------------
+   Layer 3 — expose both vocabularies to Tailwind.
+   --------------------------------------------------------------------------- */
+
+@theme inline {
+  --color-paper: var(--rq-paper);
+  --color-surface: var(--rq-surface);
+  --color-ink: var(--rq-ink);
+  --color-rule: var(--rq-rule);
+  --color-flood: var(--rq-flood);
+  --color-danger: var(--rq-danger);
+  --color-success: var(--rq-success);
+  --color-on-flood: var(--rq-on-flood);
+  --color-on-danger: var(--rq-on-danger);
+  --color-on-success: var(--rq-on-success);
+  --color-chart-volume: var(--rq-chart-volume);
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+
+  --font-sans: var(--font-archivo), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-spline-mono), ui-monospace, SFMono-Regular, monospace;
+
+  /* Square by decision, not omission. */
+  --radius-xs: 0rem;
+  --radius-sm: 0rem;
+  --radius-md: 0rem;
+  --radius-lg: 0rem;
+  --radius-xl: 0rem;
+  --radius-2xl: 0rem;
+  --radius-3xl: 0rem;
+
+  /* Shadows do not route through --radius, so zeroing that alone leaves
+     `shadow-sm` and friends intact. This is the mechanical way to keep
+     vendored components flat without editing each one. */
+  --shadow-2xs: 0 0 #0000;
+  --shadow-xs: 0 0 #0000;
+  --shadow-sm: 0 0 #0000;
+  --shadow: 0 0 #0000;
+  --shadow-md: 0 0 #0000;
+  --shadow-lg: 0 0 #0000;
+  --shadow-xl: 0 0 #0000;
+  --shadow-2xl: 0 0 #0000;
+  --shadow-inner: 0 0 #0000;
+}
+
+/* Dark mode is driven by an attribute plus the system query, not by a `.dark`
+   class — so shadcn's default variant would never match. Both branches are
+   needed: the attribute for an explicit choice, the query for the default. */
+@custom-variant dark {
+  [data-theme="dark"] & {
+    @slot;
+  }
+  @media (prefers-color-scheme: dark) {
+    html:not([data-theme="light"]) & {
+      @slot;
+    }
+  }
+}
+
+/* --------------------------------------------------------------------------- */
+
+@layer base {
+  body {
+    background-color: var(--rq-paper);
+    color: var(--rq-ink);
+    font-family: var(--font-archivo), ui-sans-serif, system-ui, sans-serif;
+    /* Denser than the website's 17px. This is read for hours, in tables. */
+    font-size: 0.9375rem;
+    line-height: 1.5;
+  }
+
+  ::selection {
+    background-color: var(--rq-flood);
+    color: var(--rq-on-flood);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--rq-flood);
+    outline-offset: 2px;
+    border-radius: 0;
+  }
+
+  /* Sequence numbers and counts must align in a column. */
+  table,
+  .tabular {
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Chrome paints autofilled fields with its own pale blue, which survives
+     `background-color` because it is applied through an internal shadow. The
+     inset shadow is the only reliable override, and the long transition keeps
+     it from flashing back on focus. */
+  input:-webkit-autofill,
+  input:-webkit-autofill:hover,
+  input:-webkit-autofill:focus,
+  input:-webkit-autofill:active {
+    -webkit-text-fill-color: var(--rq-ink);
+    -webkit-box-shadow: 0 0 0 1000px var(--rq-paper) inset;
+    caret-color: var(--rq-ink);
+    transition: background-color 5000s ease-in-out 0s;
+  }
+
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: var(--rq-rule);
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: var(--rq-muted);
+  }
+}
+
+/* Component classes live in @layer components so utilities still win. The
+   website's equivalents are defined after the Tailwind import and therefore
+   beat `text-sm` silently; putting them in a layer is what stops that
+   happening again here. */
+@layer components {
+  /* Uppercase letterspaced mono — column headers, status labels, section
+     eyebrows. The single most recognisable thing carried over from the
+     website. */
+  .rq-label {
+    font-family: var(--font-spline-mono), ui-monospace, monospace;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+  }
+
+  /* Machine-generated values: ids, hashes, timestamps, sequence numbers. */
+  .rq-data {
+    font-family: var(--font-spline-mono), ui-monospace, monospace;
+    font-variant-ligatures: none;
+    font-variant-numeric: tabular-nums;
+  }
+}

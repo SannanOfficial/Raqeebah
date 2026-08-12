@@ -4,3 +4,15 @@ raqeebah_key
 raqeebah_integrity.db
 raqeebah_integrity.db-wal
 raqeebah_integrity.db-shm
+
+# Cookie jars left behind by manual API testing. These hold live session
+# tokens.
+#
+# NOTE: cookies.txt, admin.txt, viewer.txt and sign.sh are ALREADY TRACKED, so
+# these rules do not affect them. They need `git rm --cached <file>` to stop
+# being tracked, and the credentials inside them are in the history either way
+# and should be treated as disclosed.
+cookies.txt
+admin.txt
+viewer.txt
+*.cookies.txt

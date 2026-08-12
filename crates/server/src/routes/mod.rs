@@ -1,5 +1,8 @@
+pub mod analytics;
+pub mod audit;
 pub mod auth;
 pub mod events;
+pub mod projects;
 pub mod query;
 pub mod services;
 pub mod tombstone;

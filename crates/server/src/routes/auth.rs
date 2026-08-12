@@ -1,5 +1,6 @@
 use crate::ServerState;
 use crate::audit::{self, AuditAction, AuditEntry};
+use crate::auth::Authenticated;
 use crate::error::ApiResult;
 use crate::sessions;
 use crate::users;
@@ -10,6 +11,32 @@ use axum_extra::extract::CookieJar;
 use axum_extra::extract::cookie::{Cookie, SameSite};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+#[derive(Serialize)]
+pub struct MeResponse {
+    pub id: Uuid,
+    pub email: String,
+    pub role: users::Role,
+}
+
+/// Reports who the session cookie belongs to.
+///
+/// The cookie is HttpOnly, so a client cannot read its own identity back from
+/// it — only the login response carries email and role, and that is gone after
+/// a refresh.
+///
+/// Caching the role client-side instead would be wrong, not merely awkward:
+/// changing a user's role and revoking their sessions both destroy those
+/// sessions server-side, so a cached copy keeps asserting a role the holder no
+/// longer has. Asking the server is the only answer that stays true.
+pub async fn me(Authenticated(user): Authenticated) -> ApiResult<Json<MeResponse>> {
+    Ok(Json(MeResponse {
+        id: user.id,
+        email: user.email,
+        role: user.role,
+    }))
+}
 
 #[derive(Deserialize)]
 pub struct LoginRequest {
