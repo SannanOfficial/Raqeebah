@@ -1,14 +1,13 @@
 "use client";
 
-import { useState, useTransition } from "react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import type { Route } from "next";
+import { useState } from "react";
 import { SearchIcon, SlidersHorizontalIcon } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { FilterChips } from "@/components/data/filter-chips";
+import { FilterChips, setFilterChip } from "@/components/data/filter-chips";
+import { MultiSelectFilter } from "@/components/data/multi-select-filter";
 import { NativeSelect } from "@/components/ui/native-select";
 import { EVENT_STATUSES, type ServiceRecord } from "@/lib/api/types";
 import {
@@ -17,6 +16,7 @@ import {
   RANGE_PRESETS,
   type EventFilters,
 } from "@/lib/query/filters";
+import { useFilterUrl } from "@/lib/query/use-filter-url";
 
 export function EventFiltersBar({
   services,
@@ -27,31 +27,10 @@ export function EventFiltersBar({
   filters: EventFilters;
   tooShort: boolean;
 }) {
-  const router = useRouter();
-  const pathname = usePathname();
-  const searchParams = useSearchParams();
-  const [, startTransition] = useTransition();
+  const { apply, applySet, clear, clearAll } = useFilterUrl();
   const [advanced, setAdvanced] = useState(
     Boolean(filters.metadata || filters.contains),
   );
-
-  // Filters live in the URL so a view can be sent to someone else. The cursor
-  // deliberately does not: it is keyset and forward-only, so a pasted cursor
-  // means nothing to the recipient and goes stale as events arrive.
-  function apply(changes: Record<string, string | undefined>) {
-    const next = new URLSearchParams(searchParams.toString());
-    for (const [key, value] of Object.entries(changes)) {
-      if (value === undefined || value === "") next.delete(key);
-      else next.set(key, value);
-    }
-    startTransition(() => {
-      // Cast: the path comes from usePathname, so it is by construction a real
-      // route — typedRoutes just cannot prove it of a runtime string.
-      router.replace(`${pathname}?${next.toString()}` as Route, {
-        scroll: false,
-      });
-    });
-  }
 
   function onSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -62,6 +41,9 @@ export function EventFiltersBar({
       metadata: String(data.get("metadata") ?? "").trim() || undefined,
     });
   }
+
+  const serviceName = (id: string) =>
+    services.find((s) => s.id === id)?.process_name ?? id.slice(0, 8);
 
   return (
     <section className="border border-rule">
@@ -85,44 +67,33 @@ export function EventFiltersBar({
           </div>
         </div>
 
-        <div className="w-36">
-          <Label htmlFor="status" className="rq-label text-[0.625rem]">
-            Status
-          </Label>
-          <NativeSelect
-            id="status"
-            className="mt-1"
-            value={filters.status ?? ""}
-            onChange={(e) => apply({ status: e.target.value || undefined })}
-          >
-            <option value="">Any status</option>
-            {EVENT_STATUSES.map((status) => (
-              <option key={status} value={status}>
-                {status}
-              </option>
-            ))}
-          </NativeSelect>
-        </div>
+        <MultiSelectFilter
+          className="w-40"
+          label="Status"
+          noun="status"
+          nounPlural="statuses"
+          emptyLabel="Any status"
+          options={EVENT_STATUSES.map((status) => ({
+            value: status,
+            label: status,
+          }))}
+          filter={filters.status}
+          onChange={(next) => applySet("status", next)}
+        />
 
-        <div className="w-48">
-          <Label htmlFor="service" className="rq-label text-[0.625rem]">
-            Service
-          </Label>
-          <NativeSelect
-            id="service"
-            className="mt-1"
-            value={filters.service_id ?? ""}
-            onChange={(e) => apply({ service: e.target.value || undefined })}
-          >
-            <option value="">All services</option>
-            {services.map((service) => (
-              <option key={service.id} value={service.id}>
-                {service.process_name}
-                {service.revoked ? " (revoked)" : ""}
-              </option>
-            ))}
-          </NativeSelect>
-        </div>
+        <MultiSelectFilter
+          className="w-52"
+          label="Service"
+          noun="service"
+          emptyLabel="All services"
+          options={services.map((service) => ({
+            value: service.id,
+            label: service.process_name,
+            hint: service.revoked ? "revoked" : undefined,
+          }))}
+          filter={filters.service}
+          onChange={(next) => applySet("service", next)}
+        />
 
         <div className="w-40">
           <Label htmlFor="range" className="rq-label text-[0.625rem]">
@@ -171,12 +142,6 @@ export function EventFiltersBar({
                 placeholder="Substring, including inside words"
                 className="mt-1"
               />
-              <p className="mt-1 text-xs text-muted-foreground">
-                Slower than search, and matches inside words — search stems, so
-                it finds <code className="rq-data">connected</code> for{" "}
-                <code className="rq-data">connect</code> but not{" "}
-                <code className="rq-data">reconnecting</code>.
-              </p>
             </div>
 
             <div className="min-w-56 flex-1">
@@ -190,10 +155,6 @@ export function EventFiltersBar({
                 placeholder='{"customer_id":"123"}'
                 className="mt-1 font-mono text-xs"
               />
-              <p className="mt-1 text-xs text-muted-foreground">
-                A JSON object. Matches events whose metadata contains every key
-                and value given.
-              </p>
             </div>
 
             <div className="w-44">
@@ -235,14 +196,9 @@ export function EventFiltersBar({
             key: "metadata",
             label: `metadata: ${filters.metadata}`,
           },
-          filters.status && { key: "status", label: filters.status },
+          setFilterChip("status", filters.status, (v) => v),
           filters.run_id && { key: "run", label: `run: ${filters.run_id}` },
-          filters.service_id && {
-            key: "service",
-            label:
-              services.find((s) => s.id === filters.service_id)?.process_name ??
-              "service",
-          },
+          setFilterChip("service", filters.service, serviceName),
           filters.range !== DEFAULT_RANGE && {
             key: "range",
             label: RANGE_PRESETS[filters.range].label,
@@ -252,12 +208,8 @@ export function EventFiltersBar({
             label: "by received time",
           },
         ]}
-        onClear={(key) => apply({ [key]: undefined })}
-        onClearAll={() =>
-          startTransition(() =>
-            router.replace(pathname as Route, { scroll: false }),
-          )
-        }
+        onClear={clear}
+        onClearAll={clearAll}
       />
     </section>
   );

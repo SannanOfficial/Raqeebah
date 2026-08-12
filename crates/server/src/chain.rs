@@ -26,6 +26,7 @@ pub struct WriteOutcome {
     pub chain_hash: String,
     /// False when the event was already recorded and this was a retry.
     pub inserted: bool,
+    pub created_at: Option<DateTime<Utc>>,
 }
 
 pub(crate) fn hash_content(salt: &[u8], message: Option<&str>) -> String {
@@ -116,6 +117,7 @@ pub async fn write_events(
                     sequence_number,
                     chain_hash: previous_hash.clone(),
                     inserted: false,
+                    created_at: None,
                 });
                 continue;
             }
@@ -133,14 +135,14 @@ pub async fn write_events(
             &content_hash,
         );
 
-        let inserted: Option<(i64,)> = sqlx::query_as(
+        let inserted: Option<(i64, DateTime<Utc>)> = sqlx::query_as(
             "INSERT INTO events ( \
                 idempotency_key, service_id, run_id, sequence_number, status, \
                 message, content_salt, content_hash, chain_hash, line_count, \
                 metadata, timestamp \
              ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) \
              ON CONFLICT DO NOTHING \
-             RETURNING sequence_number",
+             RETURNING sequence_number, created_at",
         )
         .bind(&event.idempotency_key)
         .bind(service_id)
@@ -158,13 +160,14 @@ pub async fn write_events(
         .await?;
 
         match inserted {
-            Some(_) => {
+            Some((_, created_at)) => {
                 sequence_number = next_sequence;
                 previous_hash = chain_hash.clone();
                 outcomes.push(WriteOutcome {
                     sequence_number: next_sequence,
                     chain_hash,
                     inserted: true,
+                    created_at: Some(created_at),
                 });
             }
             None => {
@@ -172,6 +175,7 @@ pub async fn write_events(
                     sequence_number,
                     chain_hash: previous_hash.clone(),
                     inserted: false,
+                    created_at: None,
                 });
             }
         }
@@ -191,43 +195,77 @@ async fn update_rollups(
     // Two buckets per event: one keyed on the sender's claimed time, one on
     // arrival. Neither timestamp is authoritative, so charts offer the same
     // choice the event timeline does, to choose one or the other when viewing.
-    let received_at = Utc::now();
-    let mut counts: HashMap<(DateTime<Utc>, &str, &str), i64> = HashMap::new();
+    let mut counts: HashMap<(DateTime<Utc>, &str, &str), Bucket> = HashMap::new();
 
     for (event, outcome) in events.iter().zip(outcomes) {
-        if !outcome.inserted {
+        let Some(created_at) = outcome.created_at else {
             continue;
-        }
+        };
+
+        let lag_ms = clamp_lag_ms((created_at - event.timestamp).num_milliseconds());
 
         let sender_bucket = truncate_to_hour(event.timestamp);
-        let received_bucket = truncate_to_hour(received_at);
+        let received_bucket = truncate_to_hour(created_at);
 
-        *counts
+        counts
             .entry((sender_bucket, event.status.as_str(), "sender"))
-            .or_insert(0) += 1;
-        *counts
+            .or_default()
+            .add(lag_ms);
+        counts
             .entry((received_bucket, event.status.as_str(), "received"))
-            .or_insert(0) += 1;
+            .or_default()
+            .add(lag_ms);
     }
 
-    for ((bucket, status, source), count) in counts {
+    for ((bucket, status, source), b) in counts {
         sqlx::query(
             "INSERT INTO event_rollups \
-                (service_id, bucket_hour, status, bucket_source, event_count) \
-             VALUES ($1, $2, $3, $4, $5) \
+                (service_id, bucket_hour, status, bucket_source, event_count, \
+                 lag_ms_sum, lag_ms_min, lag_ms_max) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8) \
              ON CONFLICT (service_id, bucket_hour, status, bucket_source) \
-             DO UPDATE SET event_count = event_rollups.event_count + EXCLUDED.event_count",
+             DO UPDATE SET \
+                event_count = event_rollups.event_count + EXCLUDED.event_count, \
+                lag_ms_sum  = event_rollups.lag_ms_sum + EXCLUDED.lag_ms_sum, \
+                lag_ms_min  = LEAST(event_rollups.lag_ms_min, EXCLUDED.lag_ms_min), \
+                lag_ms_max  = GREATEST(event_rollups.lag_ms_max, EXCLUDED.lag_ms_max)",
         )
         .bind(service_id)
         .bind(bucket)
         .bind(status)
         .bind(source)
-        .bind(count)
+        .bind(b.count)
+        .bind(b.lag_sum)
+        .bind(b.lag_min)
+        .bind(b.lag_max)
         .execute(&mut **tx)
         .await?;
     }
 
     Ok(())
+}
+
+#[derive(Default)]
+struct Bucket {
+    count: i64,
+    lag_sum: i64,
+    lag_min: Option<i64>,
+    lag_max: Option<i64>,
+}
+
+impl Bucket {
+    fn add(&mut self, lag_ms: i64) {
+        self.count += 1;
+        self.lag_sum += lag_ms;
+        self.lag_min = Some(self.lag_min.map_or(lag_ms, |m| m.min(lag_ms)));
+        self.lag_max = Some(self.lag_max.map_or(lag_ms, |m| m.max(lag_ms)));
+    }
+}
+
+const MAX_LAG_MS: i64 = 24 * 60 * 60 * 1000;
+
+fn clamp_lag_ms(lag_ms: i64) -> i64 {
+    lag_ms.clamp(-MAX_LAG_MS, MAX_LAG_MS)
 }
 
 fn truncate_to_hour(t: DateTime<Utc>) -> DateTime<Utc> {

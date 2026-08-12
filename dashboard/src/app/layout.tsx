@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { cookies } from "next/headers";
-import { Archivo, Spline_Sans_Mono } from "next/font/google";
+import { Archivo, JetBrains_Mono, Spline_Sans_Mono } from "next/font/google";
 
 import { THEME_COOKIE, isTheme } from "@/lib/theme";
 import "./globals.css";
@@ -18,6 +18,18 @@ const archivo = Archivo({
 
 const splineMono = Spline_Sans_Mono({
   variable: "--font-spline-mono",
+  subsets: ["latin"],
+  weight: "variable",
+  display: "swap",
+});
+
+// A third face, for the terminal views only (OFL 1.1). Spline Sans Mono is a
+// table face — it is tuned to sit quietly beside sans-serif columns. The
+// terminal is the one surface where the reader is scanning raw output for a
+// long stretch, and telling l from 1 and O from 0 in a stack trace is the
+// whole job there. Nothing outside `.rq-terminal` uses it.
+const jetbrainsMono = JetBrains_Mono({
+  variable: "--font-jetbrains-mono",
   subsets: ["latin"],
   weight: "variable",
   display: "swap",
@@ -54,7 +66,7 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
     <html
       lang="en"
       data-theme={isTheme(theme) ? theme : undefined}
-      className={`${archivo.variable} ${splineMono.variable} h-full antialiased`}
+      className={`${archivo.variable} ${splineMono.variable} ${jetbrainsMono.variable} h-full antialiased`}
     >
       <body className="min-h-full bg-paper text-ink">{children}</body>
     </html>

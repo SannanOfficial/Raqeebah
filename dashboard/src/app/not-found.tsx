@@ -8,8 +8,7 @@ export default function NotFound() {
         <h1 className="mt-1 text-lg font-semibold">Not found</h1>
         <p className="mt-1.5 text-sm text-muted-foreground">
           This does not exist, or it does and your role does not reach it. The
-          server does not distinguish the two, so that a project you cannot see
-          stays invisible rather than merely locked.
+          server does not distinguish the two.
         </p>
         <Link
           href="/projects"

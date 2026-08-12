@@ -61,19 +61,10 @@ export function TombstoneDialog({
             <AlertDialogTitle>Redact event {sequence}?</AlertDialogTitle>
             {/* Precisely what happens, because someone is about to destroy
                 data on the strength of this sentence. */}
-            <AlertDialogDescription asChild>
-              <div className="space-y-2 text-sm text-muted-foreground">
-                <p>
-                  The message and its salt are destroyed permanently. The
-                  content cannot be recovered, and without the salt it cannot
-                  be confirmed against a copy either.
-                </p>
-                <p>
-                  The event keeps its sequence number and its place in the
-                  chain, so verification still passes. This action is itself
-                  recorded in the audit log, and it cannot be undone.
-                </p>
-              </div>
+            <AlertDialogDescription>
+              The message is destroyed permanently and cannot be recovered. The
+              redaction is itself recorded in the audit log, and it cannot be
+              undone.
             </AlertDialogDescription>
           </AlertDialogHeader>
 

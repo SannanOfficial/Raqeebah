@@ -14,8 +14,12 @@ import { ErrorPanel } from "@/components/data/error-panel";
 import { FindingsList } from "@/components/data/findings";
 import { Timestamp } from "@/components/data/timestamp";
 import { AuditFiltersBar } from "./audit-filters";
-import { listAudit, verifyAudit } from "@/lib/api/resources";
-import { one } from "@/lib/query/filters";
+import { listAudit, listUsers, verifyAudit } from "@/lib/api/resources";
+import {
+  encodeSetFilter,
+  parseAuditFilters,
+  rangeToFrom,
+} from "@/lib/query/filters";
 import { formatCount, plural, shortId } from "@/lib/format";
 
 export const metadata: Metadata = { title: "Audit log" };
@@ -34,13 +38,17 @@ const NOTABLE = new Set([
 export default async function AuditPage({
   searchParams,
 }: PageProps<"/admin/audit">) {
-  const params = await searchParams;
-  const action = one(params.action);
-  const actor = one(params.actor);
+  const filters = parseAuditFilters(await searchParams);
 
-  const [verification, page] = await Promise.all([
+  const [verification, page, users] = await Promise.all([
     verifyAudit(),
-    listAudit({ action, actor_email: actor, limit: 100 }),
+    listAudit({
+      ...encodeSetFilter("action", filters.action),
+      ...encodeSetFilter("actor_email", filters.actor),
+      from: rangeToFrom(filters.range),
+      limit: filters.limit,
+    }),
+    listUsers(),
   ]);
 
   return (
@@ -48,9 +56,7 @@ export default async function AuditPage({
       <div className="border-b border-rule pb-4">
         <h1 className="text-lg font-semibold tracking-tight">Audit log</h1>
         <p className="mt-0.5 max-w-2xl text-sm text-muted-foreground">
-          Every administrative action, in one chain of its own. Without it, a
-          superadmin could redact an event and then remove the record of having
-          done so.
+          Every administrative action.
         </p>
       </div>
 
@@ -79,7 +85,10 @@ export default async function AuditPage({
           Entries
         </h2>
 
-        <AuditFiltersBar action={action} actor={actor} />
+        <AuditFiltersBar
+          filters={filters}
+          users={users.ok ? users.data : []}
+        />
 
         {!page.ok ? (
           <ErrorPanel
@@ -156,8 +165,8 @@ export default async function AuditPage({
           <p className="mt-3 text-xs text-muted-foreground">
             {formatCount(page.data.entries.length)} shown
             {page.data.next_cursor
-              ? " · older entries exist, narrow by action or actor"
-              : " · this is the whole log"}
+              ? " · older entries exist in this range"
+              : " · nothing older in this range"}
           </p>
         ) : null}
       </section>

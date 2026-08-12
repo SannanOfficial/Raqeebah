@@ -2,7 +2,11 @@
 
 import { refresh } from "next/cache";
 
-import { registerService, revokeService } from "@/lib/api/resources";
+import {
+  deleteService,
+  registerService,
+  revokeService,
+} from "@/lib/api/resources";
 
 export interface RegisterState {
   error?: string;
@@ -61,6 +65,25 @@ export async function revoke(
   if (!serviceId) return { error: "Missing service." };
 
   const result = await revokeService(serviceId, reason || undefined);
+  if (!result.ok) return { error: result.message };
+
+  refresh();
+  return { ok: true };
+}
+
+export interface DeleteServiceState {
+  error?: string;
+  ok?: boolean;
+}
+
+export async function remove(
+  _previous: DeleteServiceState,
+  formData: FormData,
+): Promise<DeleteServiceState> {
+  const serviceId = String(formData.get("service_id") ?? "");
+  if (!serviceId) return { error: "Missing service." };
+
+  const result = await deleteService(serviceId);
   if (!result.ok) return { error: result.message };
 
   refresh();

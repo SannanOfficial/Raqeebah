@@ -56,8 +56,7 @@ export function CreateUserDialog({ actorRole }: { actorRole: Role }) {
           <DialogHeader>
             <DialogTitle>Add a user</DialogTitle>
             <DialogDescription>
-              They sign in with this email and password. There is no invitation
-              email — pass the password on yourself.
+              They sign in with this email and password.
             </DialogDescription>
           </DialogHeader>
 
@@ -91,7 +90,6 @@ export function CreateUserDialog({ actorRole }: { actorRole: Role }) {
                 }
               >
                 {password.length} of {MIN_PASSWORD_LENGTH} characters minimum.
-                Shown in the clear so you can copy it.
               </p>
             </div>
 
@@ -106,10 +104,6 @@ export function CreateUserDialog({ actorRole }: { actorRole: Role }) {
                   </option>
                 ))}
               </NativeSelect>
-              <p className="text-xs text-muted-foreground">
-                A viewer reads only the projects you grant them. An admin reads
-                everything and manages services and viewers.
-              </p>
             </div>
 
             {state.error ? (

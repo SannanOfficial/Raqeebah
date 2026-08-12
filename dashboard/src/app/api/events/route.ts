@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 
-import { apiFetch } from "@/lib/api/client";
+import { apiFetch, type QueryValue } from "@/lib/api/client";
 import type { EventPage } from "@/lib/api/types";
 
 /**
@@ -25,11 +25,16 @@ export async function GET(request: NextRequest) {
     );
   }
 
-  const query: Record<string, string | undefined> = {
+  // `getAll`, not `get`, for the set filters. `get` returns the first value
+  // only, so a three-status filter would hold on the first page and narrow to
+  // one status on every "load more" after it.
+  const query: Record<string, QueryValue> = {
     project_id: projectId,
-    service_id: params.get("service") ?? undefined,
+    service_id: params.getAll("service"),
+    service_id_not: params.getAll("service_not"),
+    status: params.getAll("status"),
+    status_not: params.getAll("status_not"),
     run_id: params.get("run") ?? undefined,
-    status: params.get("status") ?? undefined,
     search: params.get("q") ?? undefined,
     contains: params.get("contains") ?? undefined,
     metadata: params.get("metadata") ?? undefined,

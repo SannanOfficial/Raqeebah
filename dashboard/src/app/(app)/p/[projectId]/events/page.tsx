@@ -7,6 +7,7 @@ import { LiveRefresh } from "@/components/live/live-refresh";
 import { listServices, tryListEvents } from "@/lib/api/resources";
 import { currentUser, can } from "@/lib/session";
 import {
+  encodeSetFilter,
   filterKey,
   parseEventFilters,
   rangeToFrom,
@@ -32,9 +33,9 @@ export default async function EventsPage({
     listServices(projectId),
     tryListEvents({
       project_id: projectId,
-      service_id: filters.service_id,
+      ...encodeSetFilter("service_id", filters.service),
+      ...encodeSetFilter("status", filters.status),
       run_id: filters.run_id,
-      status: filters.status,
       search: tooShort ? undefined : filters.search,
       contains: tooShort ? undefined : filters.contains,
       metadata: filters.metadata,
@@ -70,9 +71,9 @@ export default async function EventsPage({
           initial={page.data}
           services={services}
           query={{
-            service: filters.service_id,
+            ...encodeSetFilter("service", filters.service),
+            ...encodeSetFilter("status", filters.status),
             run: filters.run_id,
-            status: filters.status,
             q: tooShort ? undefined : filters.search,
             contains: tooShort ? undefined : filters.contains,
             metadata: filters.metadata,

@@ -1,22 +1,21 @@
 "use client";
 
-import { useTransition } from "react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import type { Route } from "next";
 import { SearchIcon } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
-import { FilterChips } from "@/components/data/filter-chips";
-import { RUN_OUTCOMES, type ServiceRecord } from "@/lib/api/types";
+import { FilterChips, setFilterChip } from "@/components/data/filter-chips";
+import { MultiSelectFilter } from "@/components/data/multi-select-filter";
+import { RUN_OUTCOMES, type RunOutcome, type ServiceRecord } from "@/lib/api/types";
 import {
   DEFAULT_RANGE,
   OUTCOME_FILTER_LABEL,
   RANGE_PRESETS,
   type RunFilters,
 } from "@/lib/query/filters";
+import { useFilterUrl } from "@/lib/query/use-filter-url";
 
 export function RunFiltersBar({
   services,
@@ -25,23 +24,10 @@ export function RunFiltersBar({
   services: ServiceRecord[];
   filters: RunFilters;
 }) {
-  const router = useRouter();
-  const pathname = usePathname();
-  const searchParams = useSearchParams();
-  const [, startTransition] = useTransition();
+  const { apply, applySet, clear, clearAll } = useFilterUrl();
 
-  function apply(changes: Record<string, string | undefined>) {
-    const next = new URLSearchParams(searchParams.toString());
-    for (const [key, value] of Object.entries(changes)) {
-      if (value === undefined || value === "") next.delete(key);
-      else next.set(key, value);
-    }
-    startTransition(() => {
-      router.replace(`${pathname}?${next.toString()}` as Route, {
-        scroll: false,
-      });
-    });
-  }
+  const serviceName = (id: string) =>
+    services.find((s) => s.id === id)?.process_name ?? id.slice(0, 8);
 
   return (
     <section className="border border-rule">
@@ -72,44 +58,32 @@ export function RunFiltersBar({
           </div>
         </div>
 
-        <div className="w-48">
-          <Label htmlFor="outcome" className="rq-label text-[0.625rem]">
-            Outcome
-          </Label>
-          <NativeSelect
-            id="outcome"
-            className="mt-1"
-            value={filters.outcome ?? ""}
-            onChange={(e) => apply({ outcome: e.target.value || undefined })}
-          >
-            <option value="">Any outcome</option>
-            {RUN_OUTCOMES.map((outcome) => (
-              <option key={outcome} value={outcome}>
-                {OUTCOME_FILTER_LABEL[outcome]}
-              </option>
-            ))}
-          </NativeSelect>
-        </div>
+        <MultiSelectFilter
+          className="w-52"
+          label="Outcome"
+          noun="outcome"
+          emptyLabel="Any outcome"
+          options={RUN_OUTCOMES.map((outcome) => ({
+            value: outcome,
+            label: OUTCOME_FILTER_LABEL[outcome],
+          }))}
+          filter={filters.outcome}
+          onChange={(next) => applySet("outcome", next)}
+        />
 
-        <div className="w-48">
-          <Label htmlFor="service" className="rq-label text-[0.625rem]">
-            Service
-          </Label>
-          <NativeSelect
-            id="service"
-            className="mt-1"
-            value={filters.service_id ?? ""}
-            onChange={(e) => apply({ service: e.target.value || undefined })}
-          >
-            <option value="">All services</option>
-            {services.map((service) => (
-              <option key={service.id} value={service.id}>
-                {service.process_name}
-                {service.revoked ? " (revoked)" : ""}
-              </option>
-            ))}
-          </NativeSelect>
-        </div>
+        <MultiSelectFilter
+          className="w-52"
+          label="Service"
+          noun="service"
+          emptyLabel="All services"
+          options={services.map((service) => ({
+            value: service.id,
+            label: service.process_name,
+            hint: service.revoked ? "revoked" : undefined,
+          }))}
+          filter={filters.service}
+          onChange={(next) => applySet("service", next)}
+        />
 
         <div className="w-40">
           <Label htmlFor="range" className="rq-label text-[0.625rem]">
@@ -137,27 +111,19 @@ export function RunFiltersBar({
       <FilterChips
         chips={[
           filters.search && { key: "q", label: `search: ${filters.search}` },
-          filters.outcome && {
-            key: "outcome",
-            label: OUTCOME_FILTER_LABEL[filters.outcome],
-          },
-          filters.service_id && {
-            key: "service",
-            label:
-              services.find((s) => s.id === filters.service_id)?.process_name ??
-              "service",
-          },
+          setFilterChip(
+            "outcome",
+            filters.outcome,
+            (v) => OUTCOME_FILTER_LABEL[v as RunOutcome] ?? v,
+          ),
+          setFilterChip("service", filters.service, serviceName),
           filters.range !== DEFAULT_RANGE && {
             key: "range",
             label: RANGE_PRESETS[filters.range].label,
           },
         ]}
-        onClear={(key) => apply({ [key]: undefined })}
-        onClearAll={() =>
-          startTransition(() =>
-            router.replace(pathname as Route, { scroll: false }),
-          )
-        }
+        onClear={clear}
+        onClearAll={clearAll}
       />
     </section>
   );

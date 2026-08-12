@@ -2,7 +2,14 @@
 
 import { XIcon } from "lucide-react";
 
-type Chip = { key: string; label: string };
+import type { SetFilter } from "@/lib/query/filters";
+
+export type Chip = {
+  key: string;
+  label: string;
+  /** Every URL parameter this chip owns. Defaults to `key` alone. */
+  clears?: string[];
+};
 
 /**
  * Shows what is currently narrowing the results, and lets each be dropped.
@@ -16,7 +23,7 @@ export function FilterChips({
   onClearAll,
 }: {
   chips: (Chip | false | undefined | "")[];
-  onClear: (key: string) => void;
+  onClear: (keys: string[]) => void;
   onClearAll: () => void;
 }) {
   const active = chips.filter((chip): chip is Chip => Boolean(chip));
@@ -31,7 +38,7 @@ export function FilterChips({
         <button
           key={chip.key}
           type="button"
-          onClick={() => onClear(chip.key)}
+          onClick={() => onClear(chip.clears ?? [chip.key])}
           aria-label={`Remove filter ${chip.label}`}
           className="rq-data inline-flex max-w-64 items-center gap-1 border border-rule px-1.5 py-0.5 text-xs transition-colors hover:border-danger hover:text-danger"
         >
@@ -50,4 +57,26 @@ export function FilterChips({
       ) : null}
     </div>
   );
+}
+
+/**
+ * One chip for a whole set filter.
+ *
+ * Exclusions read as "not a, not b" rather than a count: the difference
+ * between excluding one action and excluding three is the difference between
+ * two readings of the same page, and a bare "3 actions" hides it.
+ */
+export function setFilterChip(
+  key: string,
+  filter: SetFilter,
+  labelFor: (value: string) => string,
+): Chip | false {
+  if (filter.values.length === 0) return false;
+
+  const prefix = filter.mode === "exclude" ? "not " : "";
+  return {
+    key,
+    clears: [key, `${key}_not`],
+    label: filter.values.map((v) => `${prefix}${labelFor(v)}`).join(", "),
+  };
 }

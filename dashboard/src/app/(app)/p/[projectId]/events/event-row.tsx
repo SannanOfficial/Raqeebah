@@ -143,22 +143,13 @@ function EventDetail({
       {event.tombstoned ? (
         <div className="mb-3 border-l-2 border-danger bg-paper px-3 py-2">
           <p className="rq-label text-[0.625rem] text-danger">Redacted</p>
-          <p className="mt-1 text-xs text-muted-foreground">
-            The message and its salt were destroyed, so the content cannot be
-            recovered or checked against a guess. The event keeps its place in
-            the chain and verification still passes.
-          </p>
         </div>
       ) : event.message ? (
         <pre className="rq-data max-h-80 overflow-auto border border-rule bg-paper p-3 text-xs whitespace-pre-wrap">
           {event.message}
         </pre>
       ) : (
-        <p className="text-xs text-muted-foreground italic">
-          This is a lifecycle event. It records that the run{" "}
-          {event.status === "init" ? "started" : `reported ${event.status}`} and
-          carries no message of its own.
-        </p>
+        <p className="text-xs text-muted-foreground italic">No message.</p>
       )}
 
       <dl className="mt-3 grid gap-x-6 gap-y-2 text-xs sm:grid-cols-2 lg:grid-cols-4">

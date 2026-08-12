@@ -76,8 +76,7 @@ export function RegisterServiceDialog({
             <DialogHeader>
               <DialogTitle>Register a service</DialogTitle>
               <DialogDescription>
-                A service is one process that sends events. It gets its own API
-                key and its own hash chain.
+                One process, with an API key of its own.
               </DialogDescription>
             </DialogHeader>
 
@@ -92,9 +91,6 @@ export function RegisterServiceDialog({
                   defaultValue={projectName}
                   required
                 />
-                <p className="text-xs text-muted-foreground">
-                  Naming a project that does not exist creates it.
-                </p>
               </div>
 
               <div className="space-y-1.5">
@@ -171,8 +167,8 @@ function KeyReveal({
           API key for {processName}
         </DialogTitle>
         <DialogDescription>
-          Shown once. Only a hash is stored, so this cannot be recovered — if it
-          is lost, the service has to be registered again.
+          Shown once and never again. If it is lost, register the service
+          afresh.
         </DialogDescription>
       </DialogHeader>
 

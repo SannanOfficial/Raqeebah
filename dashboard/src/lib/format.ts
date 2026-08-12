@@ -36,6 +36,46 @@ export function formatLocal(iso: string): string {
   });
 }
 
+/**
+ * Time of day to the millisecond — `14:03:07.221`.
+ *
+ * Milliseconds are kept because the gap between two lines of a burst is the
+ * thing being read, and at second resolution a whole batch collapses onto one
+ * instant.
+ */
+export function formatClock(iso: string, local: boolean): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+
+  const [h, m, s, ms] = local
+    ? [
+        date.getHours(),
+        date.getMinutes(),
+        date.getSeconds(),
+        date.getMilliseconds(),
+      ]
+    : [
+        date.getUTCHours(),
+        date.getUTCMinutes(),
+        date.getUTCSeconds(),
+        date.getUTCMilliseconds(),
+      ];
+
+  const pad = (n: number, width = 2) => String(n).padStart(width, "0");
+  return `${pad(h)}:${pad(m)}:${pad(s)}.${pad(ms, 3)}`;
+}
+
+/** `2026-08-12`, used to detect and label a day boundary. */
+export function formatDay(iso: string, local: boolean): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return local
+    ? `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+    : date.toISOString().slice(0, 10);
+}
+
 export function formatRelative(iso: string, now = Date.now()): string {
   const then = new Date(iso).getTime();
   if (Number.isNaN(then)) return iso;
@@ -70,6 +110,26 @@ export function formatDuration(fromIso: string, toIso: string): string {
   const minutes = Math.floor(seconds / 60);
   if (minutes < 60) return `${minutes}m ${Math.round(seconds % 60)}s`;
   return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+}
+
+/**
+ * A signed millisecond span, at the coarsest unit that still says something.
+ *
+ * The sign is kept: negative means the sender's clock is ahead of the
+ * server's, which is a different fault from a slow network, and dropping it
+ * would merge the two.
+ */
+export function formatLagMs(ms: number | null): string {
+  if (ms === null) return "—";
+
+  const sign = ms < 0 ? "−" : "";
+  const abs = Math.abs(ms);
+
+  if (abs < 1000) return `${sign}${Math.round(abs)}ms`;
+  if (abs < 60_000) return `${sign}${(abs / 1000).toFixed(abs < 10_000 ? 2 : 1)}s`;
+  if (abs < 3_600_000) return `${sign}${(abs / 60_000).toFixed(1)}m`;
+  if (abs < 86_400_000) return `${sign}${(abs / 3_600_000).toFixed(1)}h`;
+  return `${sign}${(abs / 86_400_000).toFixed(1)}d`;
 }
 
 export function formatCount(n: number): string {

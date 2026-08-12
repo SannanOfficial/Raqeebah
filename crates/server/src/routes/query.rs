@@ -1,9 +1,11 @@
 use crate::ServerState;
 use crate::auth::{Authenticated, sees_all_projects};
 use crate::error::{ApiError, ApiResult};
+use crate::routes::filters::{clean, push_text_filter, push_uuid_filter, validate_all};
 use crate::users::{Action, User, require};
 use axum::Json;
-use axum::extract::{Query, State};
+use axum::extract::State;
+use axum_extra::extract::Query;
 use chrono::{DateTime, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -152,9 +154,15 @@ pub(crate) async fn authorise_project(
 #[derive(Deserialize)]
 pub struct EventQuery {
     pub project_id: Uuid,
-    pub service_id: Option<Uuid>,
+    #[serde(default)]
+    pub service_id: Vec<Uuid>,
+    #[serde(default)]
+    pub service_id_not: Vec<Uuid>,
     pub run_id: Option<String>,
-    pub status: Option<String>,
+    #[serde(default)]
+    pub status: Vec<String>,
+    #[serde(default)]
+    pub status_not: Vec<String>,
     pub metadata: Option<String>,
     pub search: Option<String>,
     pub contains: Option<String>,
@@ -194,14 +202,8 @@ pub async fn list_events(
 ) -> ApiResult<Json<EventPage>> {
     authorise_project(&state, &user, params.project_id).await?;
 
-    if let Some(status) = &params.status {
-        if !VALID_STATUSES.contains(&status.as_str()) {
-            return Err(ApiError::BadRequest(format!(
-                "status must be one of {}",
-                VALID_STATUSES.join(", ")
-            )));
-        }
-    }
+    validate_all(&params.status, &VALID_STATUSES, "status")?;
+    validate_all(&params.status_not, &VALID_STATUSES, "status")?;
 
     let limit = params.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
     let time_col = params.time_source.column();
@@ -228,19 +230,22 @@ pub async fn list_events(
         qb.push_bind(to);
     }
 
-    if let Some(service_id) = params.service_id {
-        qb.push(" AND e.service_id = ");
-        qb.push_bind(service_id);
-    }
+    push_uuid_filter(
+        &mut qb,
+        "e.service_id",
+        &params.service_id,
+        &params.service_id_not,
+    );
+    push_text_filter(
+        &mut qb,
+        "e.status",
+        clean(&params.status),
+        clean(&params.status_not),
+    );
 
     if let Some(run_id) = &params.run_id {
         qb.push(" AND e.run_id = ");
         qb.push_bind(run_id);
-    }
-
-    if let Some(status) = &params.status {
-        qb.push(" AND e.status = ");
-        qb.push_bind(status);
     }
 
     if let Some(raw) = &params.metadata {
@@ -361,7 +366,10 @@ pub async fn list_events(
 #[derive(Deserialize)]
 pub struct RunQuery {
     pub project_id: Uuid,
-    pub service_id: Option<Uuid>,
+    #[serde(default)]
+    pub service_id: Vec<Uuid>,
+    #[serde(default)]
+    pub service_id_not: Vec<Uuid>,
     pub metadata: Option<String>,
     pub search: Option<String>,
     pub contains: Option<String>,
@@ -369,7 +377,10 @@ pub struct RunQuery {
     pub to: Option<DateTime<Utc>>,
     #[serde(default)]
     pub time_source: TimeSource,
-    pub outcome: Option<String>,
+    #[serde(default)]
+    pub outcome: Vec<String>,
+    #[serde(default)]
+    pub outcome_not: Vec<String>,
     pub cursor: Option<String>,
     pub limit: Option<i64>,
 }
@@ -399,14 +410,8 @@ pub async fn list_runs(
 ) -> ApiResult<Json<RunPage>> {
     authorise_project(&state, &user, params.project_id).await?;
 
-    if let Some(outcome) = &params.outcome {
-        if !VALID_OUTCOMES.contains(&outcome.as_str()) {
-            return Err(ApiError::BadRequest(format!(
-                "outcome must be one of {}",
-                VALID_OUTCOMES.join(", ")
-            )));
-        }
-    }
+    validate_all(&params.outcome, &VALID_OUTCOMES, "outcome")?;
+    validate_all(&params.outcome_not, &VALID_OUTCOMES, "outcome")?;
 
     let limit = params.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
     let time_col = params.time_source.column();
@@ -445,10 +450,12 @@ pub async fn list_runs(
         qb.push_bind(to);
     }
 
-    if let Some(service_id) = params.service_id {
-        qb.push(" AND e.service_id = ");
-        qb.push_bind(service_id);
-    }
+    push_uuid_filter(
+        &mut qb,
+        "e.service_id",
+        &params.service_id,
+        &params.service_id_not,
+    );
 
     if let Some(raw) = &params.metadata {
         let filter = parse_metadata_filter(raw)?;
@@ -491,13 +498,25 @@ pub async fn list_runs(
 
     let mut has_having = false;
 
-    if let Some(outcome) = &params.outcome {
-        qb.push(
-            " HAVING CASE WHEN bool_or(e.status = 'failure') THEN 'failed' \
-                          WHEN bool_or(e.status = 'success') THEN 'succeeded' \
-                          ELSE 'open' END = ",
-        );
-        qb.push_bind(outcome);
+    const OUTCOME_CASE: &str = "CASE WHEN bool_or(e.status = 'failure') THEN 'failed' \
+                                      WHEN bool_or(e.status = 'success') THEN 'succeeded' \
+                                      ELSE 'open' END";
+
+    if let Some(values) = clean(&params.outcome) {
+        qb.push(format!(" HAVING {OUTCOME_CASE} = ANY("));
+        qb.push_bind(values);
+        qb.push("::text[])");
+        has_having = true;
+    }
+
+    if let Some(values) = clean(&params.outcome_not) {
+        qb.push(if has_having {
+            format!(" AND {OUTCOME_CASE} <> ALL(")
+        } else {
+            format!(" HAVING {OUTCOME_CASE} <> ALL(")
+        });
+        qb.push_bind(values);
+        qb.push("::text[])");
         has_having = true;
     }
 

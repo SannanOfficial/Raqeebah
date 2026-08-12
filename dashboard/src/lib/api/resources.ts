@@ -59,6 +59,24 @@ export function listProjects(): Promise<ProjectRecord[]> {
   return apiRequire<ProjectRecord[]>("/projects");
 }
 
+export function deleteProject(
+  projectId: string,
+): Promise<ApiResult<{ project_id: string; name: string; services_deleted: number }>> {
+  return apiFetch(`/projects/${encodeURIComponent(projectId)}`, {
+    method: "DELETE",
+  });
+}
+
+/** Rejects a name that already exists rather than returning that project. */
+export function createProject(
+  name: string,
+): Promise<ApiResult<ProjectRecord>> {
+  return apiFetch<ProjectRecord>("/projects", {
+    method: "POST",
+    body: { name },
+  });
+}
+
 /**
  * One project by id.
  *
@@ -92,6 +110,14 @@ export function registerService(
   });
 }
 
+export function deleteService(
+  serviceId: string,
+): Promise<ApiResult<{ service_id: string; process_name: string }>> {
+  return apiFetch(`/services/${encodeURIComponent(serviceId)}`, {
+    method: "DELETE",
+  });
+}
+
 export function revokeService(
   serviceId: string,
   reason?: string,
@@ -105,11 +131,19 @@ export function revokeService(
 
 /* ------------------------------------------------------------------ events */
 
+/**
+ * `service_id` and `status` are repeated keys, and `_not` is their exclusion
+ * counterpart. Every array field passes through `buildUrl`'s append path, so a
+ * two-value filter reaches the server as two parameters rather than the last
+ * one written.
+ */
 export type EventQuery = {
   project_id: string;
-  service_id?: string;
+  service_id?: readonly string[];
+  service_id_not?: readonly string[];
   run_id?: string;
-  status?: string;
+  status?: readonly string[];
+  status_not?: readonly string[];
   metadata?: string;
   search?: string;
   contains?: string;
@@ -142,14 +176,16 @@ export function tombstoneEvent(
 
 export type RunQuery = {
   project_id: string;
-  service_id?: string;
+  service_id?: readonly string[];
+  service_id_not?: readonly string[];
   metadata?: string;
   search?: string;
   contains?: string;
   from?: string;
   to?: string;
   time_source?: string;
-  outcome?: string;
+  outcome?: readonly string[];
+  outcome_not?: readonly string[];
   cursor?: string;
   limit?: number;
 }
@@ -166,7 +202,7 @@ export function tryListRuns(query: RunQuery): Promise<ApiResult<RunPage>> {
 
 export type AnalyticsQuery = {
   project_id: string;
-  service_id?: string;
+  service_id?: readonly string[];
   from?: string;
   to?: string;
   bucket_source?: string;
@@ -200,8 +236,10 @@ export function verifyAudit(): Promise<ApiResult<AuditVerificationReport>> {
 /* ------------------------------------------------------------------- audit */
 
 export type AuditQuery = {
-  action?: string;
-  actor_email?: string;
+  action?: readonly string[];
+  action_not?: readonly string[];
+  actor_email?: readonly string[];
+  actor_email_not?: readonly string[];
   target_id?: string;
   from?: string;
   to?: string;

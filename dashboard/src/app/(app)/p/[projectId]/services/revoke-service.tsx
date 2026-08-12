@@ -60,8 +60,7 @@ export function RevokeServiceDialog({
                   sending with it will start failing immediately.
                 </p>
                 <p>
-                  No data is removed. The events already recorded keep their
-                  place in the chain and still verify. This cannot be undone —
+                  Nothing already recorded is removed. This cannot be undone —
                   restoring the service means registering it again with a new
                   key.
                 </p>

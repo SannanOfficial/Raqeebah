@@ -74,6 +74,8 @@ export interface ServiceRecord {
   process_name: string;
   revoked: boolean;
   created_at: string;
+  /** Whether anything was ever recorded under it. Deletion is refused if so. */
+  has_events: boolean;
 }
 
 export interface RegisterServiceResponse {
@@ -161,8 +163,36 @@ export interface RollupBucket {
   event_count: number;
 }
 
+/**
+ * The gap between the sender's claimed time and the moment the server recorded
+ * the event, in milliseconds. Signed: negative means the sender's clock runs
+ * ahead of the server's.
+ *
+ * This is not clock skew on its own. It also contains network time and any
+ * batching the sender does, so an SDK that buffers for ten seconds reports ten
+ * seconds with a perfect clock. Every field is null when the window holds no
+ * events.
+ */
+export interface ReceiptLag {
+  event_count: number;
+  mean_ms: number | null;
+  min_ms: number | null;
+  max_ms: number | null;
+}
+
+export interface ServiceLag {
+  service_id: string;
+  process_name: string;
+  event_count: number;
+  mean_ms: number | null;
+  max_ms: number | null;
+}
+
 export interface AnalyticsResponse {
   buckets: RollupBucket[];
+  lag: ReceiptLag;
+  /** Worst first, by absolute maximum. */
+  service_lag: ServiceLag[];
   from: string;
   to: string | null;
   bucket_source: TimeSource;

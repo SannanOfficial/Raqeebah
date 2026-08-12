@@ -1,21 +1,30 @@
 use crate::ServerState;
 use crate::auth::Authenticated;
 use crate::error::{ApiError, ApiResult};
+use crate::routes::filters::{clean, clean_lower, push_text_filter};
 use crate::users::{Action, require};
 use axum::Json;
-use axum::extract::{Query, State};
+use axum::extract::State;
+use axum_extra::extract::Query;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sqlx::QueryBuilder;
+use sqlx::{Postgres, QueryBuilder};
 
 const MAX_LIMIT: i64 = 500;
 const DEFAULT_LIMIT: i64 = 100;
+const NO_ACTOR: &str = "none";
 
 #[derive(Deserialize)]
 pub struct AuditQuery {
-    pub action: Option<String>,
-    pub actor_email: Option<String>,
+    #[serde(default)]
+    pub action: Vec<String>,
+    #[serde(default)]
+    pub action_not: Vec<String>,
+    #[serde(default)]
+    pub actor_email: Vec<String>,
+    #[serde(default)]
+    pub actor_email_not: Vec<String>,
     pub target_id: Option<String>,
     pub from: Option<DateTime<Utc>>,
     pub to: Option<DateTime<Utc>>,
@@ -39,6 +48,60 @@ pub struct AuditPage {
     pub next_cursor: Option<i64>,
 }
 
+fn split_no_actor(values: Option<Vec<String>>) -> (Option<Vec<String>>, bool) {
+    let Some(values) = values else {
+        return (None, false);
+    };
+
+    let wants_null = values.iter().any(|v| v == NO_ACTOR);
+    let rest: Vec<String> = values.into_iter().filter(|v| v != NO_ACTOR).collect();
+
+    ((!rest.is_empty()).then_some(rest), wants_null)
+}
+
+fn push_actor_filter(
+    qb: &mut QueryBuilder<Postgres>,
+    include: Option<Vec<String>>,
+    exclude: Option<Vec<String>>,
+) {
+    let (include, include_null) = split_no_actor(include);
+    let (exclude, exclude_null) = split_no_actor(exclude);
+
+    match (include, include_null) {
+        (Some(values), true) => {
+            qb.push(" AND (actor_email IS NULL OR actor_email = ANY(");
+            qb.push_bind(values);
+            qb.push("::text[]))");
+        }
+        (Some(values), false) => {
+            qb.push(" AND actor_email = ANY(");
+            qb.push_bind(values);
+            qb.push("::text[])");
+        }
+        (None, true) => {
+            qb.push(" AND actor_email IS NULL");
+        }
+        (None, false) => {}
+    }
+
+    match (exclude, exclude_null) {
+        (Some(values), true) => {
+            qb.push(" AND actor_email IS NOT NULL AND actor_email <> ALL(");
+            qb.push_bind(values);
+            qb.push("::text[])");
+        }
+        (Some(values), false) => {
+            qb.push(" AND (actor_email IS NULL OR actor_email <> ALL(");
+            qb.push_bind(values);
+            qb.push("::text[]))");
+        }
+        (None, true) => {
+            qb.push(" AND actor_email IS NOT NULL");
+        }
+        (None, false) => {}
+    }
+}
+
 pub async fn list(
     State(state): State<ServerState>,
     Authenticated(user): Authenticated,
@@ -59,15 +122,18 @@ pub async fn list(
            FROM audit_log WHERE TRUE",
     );
 
-    if let Some(action) = &params.action {
-        qb.push(" AND action = ");
-        qb.push_bind(action);
-    }
+    push_text_filter(
+        &mut qb,
+        "action",
+        clean(&params.action),
+        clean(&params.action_not),
+    );
 
-    if let Some(email) = &params.actor_email {
-        qb.push(" AND actor_email = ");
-        qb.push_bind(email.trim().to_lowercase());
-    }
+    push_actor_filter(
+        &mut qb,
+        clean_lower(&params.actor_email),
+        clean_lower(&params.actor_email_not),
+    );
 
     if let Some(target) = &params.target_id {
         qb.push(" AND target_id = ");

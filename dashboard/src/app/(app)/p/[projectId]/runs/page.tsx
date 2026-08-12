@@ -16,7 +16,11 @@ import { ErrorPanel } from "@/components/data/error-panel";
 import { Timestamp } from "@/components/data/timestamp";
 import { RunFiltersBar } from "./run-filters";
 import { listServices, tryListRuns } from "@/lib/api/resources";
-import { parseRunFilters, rangeToFrom } from "@/lib/query/filters";
+import {
+  encodeSetFilter,
+  parseRunFilters,
+  rangeToFrom,
+} from "@/lib/query/filters";
 import {
   OUTCOME_LABEL,
   OUTCOME_VARIANT,
@@ -37,8 +41,8 @@ export default async function RunsPage({
     listServices(projectId),
     tryListRuns({
       project_id: projectId,
-      service_id: filters.service_id,
-      outcome: filters.outcome,
+      ...encodeSetFilter("service_id", filters.service),
+      ...encodeSetFilter("outcome", filters.outcome),
       search: filters.search,
       metadata: filters.metadata,
       from: rangeToFrom(filters.range),
@@ -95,7 +99,7 @@ export default async function RunsPage({
                   <TableCell className="max-w-0">
                     <Link
                       href={
-                        `/p/${projectId}/events?run=${encodeURIComponent(run.run_id)}` as Route
+                        `/p/${projectId}/runs/${encodeURIComponent(run.run_id)}` as Route
                       }
                       className="rq-data block truncate text-xs underline decoration-rule underline-offset-4 hover:decoration-flood"
                     >

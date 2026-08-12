@@ -1,11 +1,12 @@
 use crate::ServerState;
+use crate::audit::{self, AuditAction, AuditEntry};
 use crate::auth::{Authenticated, sees_all_projects};
-use crate::error::ApiResult;
+use crate::error::{ApiError, ApiResult};
 use crate::users::{Action, require};
 use axum::Json;
-use axum::extract::State;
+use axum::extract::{Path, State};
 use chrono::{DateTime, Utc};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 #[derive(Serialize)]
@@ -13,21 +14,9 @@ pub struct ProjectRecord {
     pub id: Uuid,
     pub name: String,
     pub created_at: DateTime<Utc>,
-    /// Includes revoked services, so the count matches what the services page
-    /// lists rather than silently disagreeing with it.
     pub service_count: i64,
 }
 
-/// Lists the projects the caller may read.
-///
-/// Every other read endpoint requires a `project_id` the caller has no way to
-/// discover — this is where they come from.
-///
-/// Scoping is in the SQL rather than a filter applied afterwards: admins and
-/// superadmins select every project, viewers join through
-/// `project_memberships`. A viewer therefore cannot learn that a project they
-/// are not a member of exists, which matches the deliberate 404 the other
-/// endpoints return for the same case.
 pub async fn list(
     State(state): State<ServerState>,
     Authenticated(user): Authenticated,
@@ -70,4 +59,143 @@ pub async fn list(
         .collect();
 
     Ok(Json(projects))
+}
+
+#[derive(Deserialize)]
+pub struct CreateProjectRequest {
+    pub name: String,
+}
+
+pub async fn create(
+    State(state): State<ServerState>,
+    Authenticated(actor): Authenticated,
+    Json(body): Json<CreateProjectRequest>,
+) -> ApiResult<Json<ProjectRecord>> {
+    require(actor.role, Action::CreateProject)?;
+
+    let name = body.name.trim();
+    if name.is_empty() {
+        return Err(ApiError::BadRequest("a project name is required".into()));
+    }
+
+    let mut tx = state.db.begin().await?;
+
+    let created: Option<(Uuid, DateTime<Utc>)> = sqlx::query_as(
+        "INSERT INTO projects (name) VALUES ($1) \
+         ON CONFLICT (name) DO NOTHING \
+         RETURNING id, created_at",
+    )
+    .bind(name)
+    .fetch_optional(&mut *tx)
+    .await?;
+
+    let Some((id, created_at)) = created else {
+        return Err(ApiError::BadRequest(format!(
+            "a project named '{name}' already exists"
+        )));
+    };
+
+    let outcome = audit::record(
+        &mut tx,
+        AuditEntry {
+            actor_id: Some(actor.id),
+            actor_email: Some(actor.email.clone()),
+            action: AuditAction::CreateProject,
+            target_id: id.to_string(),
+            details: serde_json::json!({ "name": name }),
+        },
+    )
+    .await?;
+
+    tx.commit().await?;
+
+    state.signer_worker.notify_audit(outcome.sequence_number);
+
+    tracing::info!(%id, name, actor = %actor.email, "project created");
+
+    Ok(Json(ProjectRecord {
+        id,
+        name: name.to_string(),
+        created_at,
+        service_count: 0,
+    }))
+}
+
+#[derive(Serialize)]
+pub struct DeleteProjectResponse {
+    pub project_id: Uuid,
+    pub name: String,
+    pub services_deleted: i64,
+}
+
+pub async fn delete(
+    State(state): State<ServerState>,
+    Authenticated(actor): Authenticated,
+    Path(project_id): Path<Uuid>,
+) -> ApiResult<Json<DeleteProjectResponse>> {
+    require(actor.role, Action::DeleteProject)?;
+
+    let project: Option<(String,)> = sqlx::query_as("SELECT name FROM projects WHERE id = $1")
+        .bind(project_id)
+        .fetch_optional(&state.db)
+        .await?;
+
+    let (name,) = project.ok_or(ApiError::NotFound("project"))?;
+
+    let services: Vec<(Uuid, String)> = sqlx::query_as(
+        "SELECT id, process_name FROM services \
+          WHERE project_id = $1 ORDER BY process_name",
+    )
+    .bind(project_id)
+    .fetch_all(&state.db)
+    .await?;
+
+    let recorded: Option<(String,)> = sqlx::query_as(
+        "SELECT s.process_name FROM services s \
+          WHERE s.project_id = $1 \
+            AND EXISTS (SELECT 1 FROM events e WHERE e.service_id = s.id) \
+          LIMIT 1",
+    )
+    .bind(project_id)
+    .fetch_optional(&state.db)
+    .await?;
+
+    if let Some((process_name,)) = recorded {
+        return Err(ApiError::BadRequest(format!(
+            "'{process_name}' has recorded events; a project can only be deleted while all of its services are empty"
+        )));
+    }
+
+    let mut tx = state.db.begin().await?;
+
+    sqlx::query("DELETE FROM projects WHERE id = $1")
+        .bind(project_id)
+        .execute(&mut *tx)
+        .await?;
+
+    let names: Vec<&str> = services.iter().map(|(_, n)| n.as_str()).collect();
+
+    let outcome = audit::record(
+        &mut tx,
+        AuditEntry {
+            actor_id: Some(actor.id),
+            actor_email: Some(actor.email.clone()),
+            action: AuditAction::DeleteProject,
+            target_id: project_id.to_string(),
+            details: serde_json::json!({ "name": name, "services": names }),
+        },
+    )
+    .await?;
+
+    tx.commit().await?;
+
+    state.signer_worker.notify_audit(outcome.sequence_number);
+
+    tracing::warn!(%project_id, name, actor = %actor.email, "project deleted");
+
+    Ok(Json(DeleteProjectResponse {
+        project_id,
+        name,
+        services_deleted: services.len() as i64,
+    }))
 }

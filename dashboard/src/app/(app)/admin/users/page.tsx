@@ -69,17 +69,6 @@ export default async function UsersPage() {
         </Table>
       </div>
 
-      <div className="mt-4 max-w-2xl space-y-1.5 text-xs text-muted-foreground">
-        <p>
-          Viewers see only the projects they are a member of. Admins and the
-          superadmin see every project, so memberships do not apply to them.
-        </p>
-        <p>
-          You can only act on someone below your own role, and the superadmin
-          cannot be changed here at all — that is done from the host with{" "}
-          <code className="rq-data">--reset-superadmin</code>.
-        </p>
-      </div>
     </main>
   );
 }

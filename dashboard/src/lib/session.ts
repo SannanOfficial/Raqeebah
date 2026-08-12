@@ -29,6 +29,7 @@ export function atLeast(role: Role, minimum: Role): boolean {
  * boundary — a UI that hides a button has not prevented anything.
  */
 export const can = {
+  createProject: (role: Role) => atLeast(role, "admin"),
   manageUsers: (role: Role) => atLeast(role, "admin"),
   manageApiKeys: (role: Role) => atLeast(role, "admin"),
   revokeService: (role: Role) => atLeast(role, "admin"),

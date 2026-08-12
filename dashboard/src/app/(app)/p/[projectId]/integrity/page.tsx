@@ -30,12 +30,6 @@ export default async function IntegrityPage({
     <main className="mx-auto w-full max-w-4xl flex-1 px-4 py-6">
       <div className="border-b border-rule pb-4">
         <h1 className="text-lg font-semibold tracking-tight">Integrity</h1>
-        <p className="mt-0.5 max-w-2xl text-sm text-muted-foreground">
-          Each service&rsquo;s chain is recomputed from its events and checked
-          against every stored signature and the local checkpoint. This proves
-          nothing was altered or removed after it was written — it does not
-          prove the events were true when they were sent.
-        </p>
       </div>
 
       {broken.length > 0 ? (
@@ -57,7 +51,8 @@ export default async function IntegrityPage({
       ) : (
         <div className="mt-6 space-y-8">
           {reports.map(({ service, report }) => (
-            <section key={service.id}>
+            // The header is sticky, so an unoffset anchor lands underneath it.
+            <section key={service.id} id={service.id} className="scroll-mt-24">
               <div className="flex flex-wrap items-center gap-2 border-b border-rule pb-2">
                 <h2 className="text-sm font-medium">{service.process_name}</h2>
                 {service.revoked ? (

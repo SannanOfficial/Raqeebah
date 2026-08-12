@@ -120,6 +120,7 @@ pub struct ServiceRecord {
     pub process_name: String,
     pub revoked: bool,
     pub created_at: DateTime<Utc>,
+    pub has_events: bool,
 }
 
 pub async fn list(
@@ -129,9 +130,11 @@ pub async fn list(
 ) -> ApiResult<Json<Vec<ServiceRecord>>> {
     crate::routes::query::authorise_project(&state, &actor, project_id).await?;
 
-    let rows: Vec<(Uuid, String, bool, DateTime<Utc>)> = sqlx::query_as(
-        "SELECT id, process_name, revoked, created_at FROM services \
-          WHERE project_id = $1 ORDER BY process_name",
+    let rows: Vec<(Uuid, String, bool, DateTime<Utc>, bool)> = sqlx::query_as(
+        "SELECT s.id, s.process_name, s.revoked, s.created_at, \
+                EXISTS (SELECT 1 FROM event_rollups r WHERE r.service_id = s.id) \
+           FROM services s \
+          WHERE s.project_id = $1 ORDER BY s.process_name",
     )
     .bind(project_id)
     .fetch_all(&state.db)
@@ -139,12 +142,15 @@ pub async fn list(
 
     let services = rows
         .into_iter()
-        .map(|(id, process_name, revoked, created_at)| ServiceRecord {
-            id,
-            process_name,
-            revoked,
-            created_at,
-        })
+        .map(
+            |(id, process_name, revoked, created_at, has_events)| ServiceRecord {
+                id,
+                process_name,
+                revoked,
+                created_at,
+                has_events,
+            },
+        )
         .collect();
 
     Ok(Json(services))
@@ -221,5 +227,69 @@ pub async fn revoke(
         service_id,
         process_name,
         revoked: true,
+    }))
+}
+
+#[derive(Serialize)]
+pub struct DeleteServiceResponse {
+    pub service_id: Uuid,
+    pub process_name: String,
+}
+
+pub async fn delete(
+    State(state): State<ServerState>,
+    Authenticated(actor): Authenticated,
+    Path(service_id): Path<Uuid>,
+) -> ApiResult<Json<DeleteServiceResponse>> {
+    require(actor.role, Action::DeleteService)?;
+
+    let service: Option<(String,)> =
+        sqlx::query_as("SELECT process_name FROM services WHERE id = $1")
+            .bind(service_id)
+            .fetch_optional(&state.db)
+            .await?;
+
+    let (process_name,) = service.ok_or(ApiError::NotFound("service"))?;
+
+    let recorded: Option<(i32,)> =
+        sqlx::query_as("SELECT 1 FROM events WHERE service_id = $1 LIMIT 1")
+            .bind(service_id)
+            .fetch_optional(&state.db)
+            .await?;
+
+    if recorded.is_some() {
+        return Err(ApiError::BadRequest(format!(
+            "'{process_name}' has recorded events and cannot be deleted; revoke it instead"
+        )));
+    }
+
+    let mut tx = state.db.begin().await?;
+
+    sqlx::query("DELETE FROM services WHERE id = $1")
+        .bind(service_id)
+        .execute(&mut *tx)
+        .await?;
+
+    let outcome = audit::record(
+        &mut tx,
+        AuditEntry {
+            actor_id: Some(actor.id),
+            actor_email: Some(actor.email.clone()),
+            action: AuditAction::DeleteService,
+            target_id: service_id.to_string(),
+            details: serde_json::json!({ "process_name": process_name }),
+        },
+    )
+    .await?;
+
+    tx.commit().await?;
+
+    state.signer_worker.notify_audit(outcome.sequence_number);
+
+    tracing::warn!(%service_id, process_name, actor = %actor.email, "service deleted");
+
+    Ok(Json(DeleteServiceResponse {
+        service_id,
+        process_name,
     }))
 }

@@ -1,4 +1,6 @@
 import type { Metadata } from "next";
+import Link from "next/link";
+import type { Route } from "next";
 
 import { Badge } from "@/components/ui/badge";
 import {
@@ -12,6 +14,8 @@ import {
 import { Copyable } from "@/components/data/copyable";
 import { EmptyState } from "@/components/data/empty-state";
 import { Timestamp } from "@/components/data/timestamp";
+import { DeleteProjectDialog } from "./delete-project";
+import { DeleteServiceDialog } from "./delete-service";
 import { RegisterServiceDialog } from "./register-service";
 import { RevokeServiceDialog } from "./revoke-service";
 import { getProject, listServices } from "@/lib/api/resources";
@@ -39,10 +43,20 @@ export default async function ServicesPage({
         <div>
           <h1 className="text-lg font-semibold tracking-tight">Services</h1>
           <p className="mt-0.5 text-sm text-muted-foreground">
-            Each holds its own API key and its own hash chain.
+            One process each, with its own API key.
           </p>
         </div>
-        {manage ? <RegisterServiceDialog projectName={project.name} /> : null}
+        {manage ? (
+          <div className="flex items-center gap-2">
+            <DeleteProjectDialog
+              projectId={projectId}
+              projectName={project.name}
+              serviceCount={services.length}
+              blockedBy={services.find((s) => s.has_events)?.process_name}
+            />
+            <RegisterServiceDialog projectName={project.name} />
+          </div>
+        ) : null}
       </div>
 
       {services.length === 0 ? (
@@ -64,14 +78,21 @@ export default async function ServicesPage({
                 <TableHead className="w-56">Service id</TableHead>
                 <TableHead className="w-28">State</TableHead>
                 <TableHead className="w-44">Registered</TableHead>
-                {manage ? <TableHead className="w-28" /> : null}
+                {manage ? <TableHead className="w-44" /> : null}
               </TableRow>
             </TableHeader>
             <TableBody>
               {services.map((service) => (
                 <TableRow key={service.id} className="hover:bg-surface">
                   <TableCell className="text-sm">
-                    {service.process_name}
+                    <Link
+                      href={
+                        `/p/${projectId}/services/${service.id}` as Route
+                      }
+                      className="underline decoration-rule underline-offset-4 hover:decoration-flood"
+                    >
+                      {service.process_name}
+                    </Link>
                   </TableCell>
 
                   <TableCell>
@@ -97,12 +118,19 @@ export default async function ServicesPage({
 
                   {manage ? (
                     <TableCell>
-                      {service.revoked ? null : (
-                        <RevokeServiceDialog
+                      <div className="flex items-center justify-end gap-1">
+                        {service.revoked ? null : (
+                          <RevokeServiceDialog
+                            serviceId={service.id}
+                            processName={service.process_name}
+                          />
+                        )}
+                        <DeleteServiceDialog
                           serviceId={service.id}
                           processName={service.process_name}
+                          hasEvents={service.has_events}
                         />
-                      )}
+                      </div>
                     </TableCell>
                   ) : null}
                 </TableRow>
@@ -112,11 +140,6 @@ export default async function ServicesPage({
         </div>
       )}
 
-      <p className="mt-4 max-w-2xl text-xs text-muted-foreground">
-        Revoking ends a service&rsquo;s credential immediately. Its events and
-        its chain are untouched and still verify — a revoked service&rsquo;s
-        history remains evidence.
-      </p>
     </main>
   );
 }

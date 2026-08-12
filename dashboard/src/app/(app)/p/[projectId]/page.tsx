@@ -5,6 +5,7 @@ import type { Route } from "next";
 import { Badge } from "@/components/ui/badge";
 import { EmptyState } from "@/components/data/empty-state";
 import { ErrorPanel } from "@/components/data/error-panel";
+import { ReceiptLagPanel } from "@/components/data/receipt-lag";
 import { Timestamp } from "@/components/data/timestamp";
 import { VolumeChart } from "@/components/data/volume-chart";
 import {
@@ -24,13 +25,21 @@ export default async function ProjectOverview({
   const { projectId } = await params;
   const since = windowStart(24 * 7);
 
-  const [project, services, analytics, failing] = await Promise.all([
+  const [project, services, analytics, receipts, failing] = await Promise.all([
     getProject(projectId),
     listServices(projectId),
     getAnalytics({ project_id: projectId, from: since }),
+    // A second read rather than one shared with the chart: the two answer
+    // different questions and cannot share an axis. Volume belongs on the
+    // sender's timeline, lag on the server's.
+    getAnalytics({
+      project_id: projectId,
+      from: since,
+      bucket_source: "received",
+    }),
     tryListRuns({
       project_id: projectId,
-      outcome: "failed",
+      outcome: ["failed"],
       from: since,
       limit: 8,
     }),
@@ -60,6 +69,26 @@ export default async function ProjectOverview({
             title="Could not load volume"
             code={analytics.code}
             message={analytics.message}
+          />
+        )}
+      </section>
+
+      <section className="mt-8">
+        <h2 className="rq-label text-[0.625rem] text-muted-foreground">
+          Receipt lag
+        </h2>
+        {receipts.ok ? (
+          <ReceiptLagPanel
+            className="mt-3"
+            lag={receipts.data.lag}
+            services={receipts.data.service_lag}
+          />
+        ) : (
+          <ErrorPanel
+            className="mt-3"
+            title="Could not load receipt lag"
+            code={receipts.code}
+            message={receipts.message}
           />
         )}
       </section>

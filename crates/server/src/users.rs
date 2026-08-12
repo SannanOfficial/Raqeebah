@@ -37,8 +37,10 @@ impl Role {
 pub enum Action {
     ViewEvents,
     CreateProject,
+    DeleteProject,
     ManageApiKeys,
     RevokeService,
+    DeleteService,
     ManageUsers,
     ManageAdmins,
     TombstoneEvent,
@@ -51,9 +53,8 @@ pub fn can(role: Role, action: Action) -> bool {
 
     match action {
         ViewEvents | VerifyChain => true,
-        CreateProject | ManageApiKeys | RevokeService | ManageUsers => {
-            matches!(role, Admin | Superadmin)
-        }
+        CreateProject | DeleteProject | ManageApiKeys | RevokeService | DeleteService
+        | ManageUsers => matches!(role, Admin | Superadmin),
         ManageAdmins | TombstoneEvent => matches!(role, Superadmin),
     }
 }
@@ -295,12 +296,17 @@ mod tests {
 
         assert!(!can(Role::Admin, Action::ManageAdmins));
         assert!(can(Role::Superadmin, Action::ManageAdmins));
+
+        assert!(can(Role::Admin, Action::DeleteService));
+        assert!(can(Role::Admin, Action::DeleteProject));
     }
 
     #[test]
     fn viewers_cannot_manage_anything() {
         assert!(!can(Role::Viewer, Action::CreateProject));
+        assert!(!can(Role::Viewer, Action::DeleteProject));
         assert!(!can(Role::Viewer, Action::ManageApiKeys));
+        assert!(!can(Role::Viewer, Action::DeleteService));
         assert!(!can(Role::Viewer, Action::ManageUsers));
         assert!(can(Role::Viewer, Action::ViewEvents));
     }

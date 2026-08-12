@@ -40,12 +40,17 @@ export interface ApiFailure {
 
 export type ApiResult<T> = { ok: true; status: number; data: T } | ApiFailure;
 
+export type QueryValue =
+  | string
+  | number
+  | boolean
+  | null
+  | undefined
+  | readonly string[];
+
 export interface ApiRequest {
   method?: "GET" | "POST" | "PUT" | "DELETE";
-  query?: Record<
-    string,
-    string | number | boolean | null | undefined
-  >;
+  query?: Record<string, QueryValue>;
   /**
    * Serialised as JSON. Pass `{}` rather than omitting it for endpoints whose
    * only fields are optional — `POST /services/{id}/revoke` still requires a
@@ -72,7 +77,17 @@ function buildUrl(path: string, query: ApiRequest["query"]): string {
       // Absent filters must not become `&status=`, which the server would
       // reject as an invalid status rather than treat as unset.
       if (value === undefined || value === null || value === "") continue;
-      url.searchParams.set(key, String(value));
+
+      // `append`, not `set` — a multi-valued filter is repeated keys, and
+      // `set` would keep only the last, silently narrowing the query.
+      if (Array.isArray(value)) {
+        for (const item of value) {
+          if (item !== "") url.searchParams.append(key, item);
+        }
+        continue;
+      }
+
+      url.searchParams.append(key, String(value));
     }
   }
   return url.toString();

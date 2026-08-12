@@ -88,6 +88,35 @@
 }
 
 /* ---------------------------------------------------------------------------
+   The terminal, which is the one surface that does NOT follow the theme.
+
+   These are defined once, outside every scheme block, and never flip. A
+   terminal is dark because that is what a terminal is; a reader who has chosen
+   light mode has chosen it for the interface around the output, not for the
+   output. Flipping this panel would also break the one promise it makes —
+   that what is on screen is what the service sent, unaltered.
+
+   Deliberate, and load-bearing: do not "fix" this by moving the values into
+   the scheme blocks.
+
+   Contrast against the fixed #0a0a0b ground:
+     text 15.8:1 · dim 6.1:1 · danger 8.7:1 · success 11.1:1 · accent 9.5:1
+   On the hover ground #161619: text 14.4:1 · dim 5.6:1 · danger 7.9:1
+   --------------------------------------------------------------------------- */
+
+:root {
+  --rq-term-ground: #0a0a0b;
+  /* One step up from the ground — enough to follow a line across the gutter,
+     not enough to read as a second surface. */
+  --rq-term-hover: #161619;
+  --rq-term-text: #e6e6e3;
+  --rq-term-dim: #8f8f93;
+  --rq-term-danger: #ff8a7d;
+  --rq-term-success: #5fd898;
+  --rq-term-accent: #8ab4ff;
+}
+
+/* ---------------------------------------------------------------------------
    Layer 2 — shadcn's vocabulary, as pure aliases.
 
    Because these only ever point at Layer 1, dark mode needs no duplication
@@ -167,6 +196,14 @@
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
+
+  --color-term-ground: var(--rq-term-ground);
+  --color-term-hover: var(--rq-term-hover);
+  --color-term-text: var(--rq-term-text);
+  --color-term-dim: var(--rq-term-dim);
+  --color-term-danger: var(--rq-term-danger);
+  --color-term-success: var(--rq-term-success);
+  --color-term-accent: var(--rq-term-accent);
 
   --font-sans: var(--font-archivo), ui-sans-serif, system-ui, sans-serif;
   --font-mono: var(--font-spline-mono), ui-monospace, SFMono-Regular, monospace;
@@ -285,5 +322,15 @@
     font-family: var(--font-spline-mono), ui-monospace, monospace;
     font-variant-ligatures: none;
     font-variant-numeric: tabular-nums;
+  }
+
+  /* Raw service output. Ligatures off — `!=` and `->` in a log line are two
+     characters each, and a font that draws them as one glyph is editing the
+     record. Tabular numerals are off too: this is prose from a process, not a
+     column of figures. */
+  .rq-terminal {
+    font-family: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular,
+      monospace;
+    font-variant-ligatures: none;
   }
 }

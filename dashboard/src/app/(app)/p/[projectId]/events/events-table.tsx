@@ -12,6 +12,7 @@ import {
 } from "@/components/ui/table";
 import { EmptyState } from "@/components/data/empty-state";
 import { EventRow } from "./event-row";
+import { toSearchParams, type UrlParams } from "@/lib/query/filters";
 import type { EventPage, EventRecord, ServiceRecord, TimeSource } from "@/lib/api/types";
 
 export function EventsTable({
@@ -25,7 +26,7 @@ export function EventsTable({
   projectId: string;
   initial: EventPage;
   services: ServiceRecord[];
-  query: Record<string, string | undefined>;
+  query: UrlParams;
   timeSource: TimeSource;
   canTombstone: boolean;
 }) {
@@ -77,11 +78,10 @@ export function EventsTable({
     const pinned = pinnedTo ?? new Date().toISOString();
     if (!pinnedTo) setPinnedTo(pinned);
 
-    const params = new URLSearchParams({ project_id: projectId, cursor });
-    for (const [key, value] of Object.entries(query)) {
-      if (value) params.set(key, value);
-    }
-    params.set("to", pinned);
+    const params = toSearchParams(
+      { ...query, to: pinned },
+      new URLSearchParams({ project_id: projectId, cursor }),
+    );
 
     try {
       const response = await fetch(`/api/events?${params}`, {

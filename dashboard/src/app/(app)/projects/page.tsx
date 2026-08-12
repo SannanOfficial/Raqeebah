@@ -5,6 +5,7 @@ import { ArrowRightIcon } from "lucide-react";
 import { AppHeader } from "@/components/chrome/app-header";
 import { Timestamp } from "@/components/data/timestamp";
 import { EmptyState } from "@/components/data/empty-state";
+import { NewProjectDialog } from "./new-project";
 import { listProjects } from "@/lib/api/resources";
 import { currentUser, can } from "@/lib/session";
 import { formatCount } from "@/lib/format";
@@ -19,21 +20,24 @@ export default async function ProjectsPage() {
       <AppHeader />
 
       <main className="mx-auto w-full max-w-4xl flex-1 px-4 py-10">
-        <div className="border-b border-rule pb-4">
-          <h1 className="text-xl font-semibold tracking-tight">Projects</h1>
-          <p className="mt-1 text-sm text-muted-foreground">
-            {user.role === "viewer"
-              ? "The projects you have been given access to."
-              : "Every project on this instance."}
-          </p>
+        <div className="flex flex-wrap items-end justify-between gap-3 border-b border-rule pb-4">
+          <div>
+            <h1 className="text-xl font-semibold tracking-tight">Projects</h1>
+            <p className="mt-1 text-sm text-muted-foreground">
+              {user.role === "viewer"
+                ? "The projects you have been given access to."
+                : "Every project on this instance."}
+            </p>
+          </div>
+          {can.createProject(user.role) ? <NewProjectDialog /> : null}
         </div>
 
         {projects.length === 0 ? (
           <EmptyState
             title="No projects yet"
             description={
-              can.manageApiKeys(user.role)
-                ? "A project is created the first time you register a service in it. Open a project to add one, or register a service to create the first."
+              can.createProject(user.role)
+                ? "Create one to start registering services."
                 : "You have not been added to any project yet. An administrator can grant you access."
             }
           />

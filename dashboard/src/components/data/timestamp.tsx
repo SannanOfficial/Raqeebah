@@ -1,15 +1,8 @@
 "use client";
 
-import { useSyncExternalStore } from "react";
-
 import { cn } from "@/lib/utils";
 import { formatLocal, formatRelative, formatUtc } from "@/lib/format";
-
-// A store that answers "has this hydrated yet". Nothing ever changes, so
-// subscribe is a no-op; the value differs only between the two snapshots.
-const noopSubscribe = () => () => {};
-const clientSnapshot = () => true;
-const serverSnapshot = () => false;
+import { useMounted } from "@/lib/use-mounted";
 
 /**
  * Renders a timestamp in the reader's timezone without a hydration mismatch.
@@ -28,11 +21,7 @@ export function Timestamp({
   relative?: boolean;
   className?: string;
 }) {
-  const mounted = useSyncExternalStore(
-    noopSubscribe,
-    clientSnapshot,
-    serverSnapshot,
-  );
+  const mounted = useMounted();
 
   const display = !mounted
     ? formatUtc(value)
