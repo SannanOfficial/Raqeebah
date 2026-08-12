@@ -1,14 +1,13 @@
-use axum::Json;
-use axum::extract::State;
-use serde::{Deserialize, Serialize};
-use uuid::Uuid;
-
 use crate::ServerState;
 use crate::audit::{self, AuditAction, AuditEntry};
 use crate::auth::Authenticated;
 use crate::error::{ApiError, ApiResult};
 use crate::keys;
 use crate::users::{Action, require};
+use axum::Json;
+use axum::extract::State;
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 #[derive(Deserialize)]
 pub struct RegisterRequest {

@@ -15,9 +15,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     sqlx::query("SELECT 1").execute(&db_connection).await?;
     tracing::info!("database connected");
 
-    // One-shot recovery mode: replace the superadmin and exit without binding
-    // a port. Reachable only from the host, which is the point; it is the
-    // escape hatch when nobody can log in.
+    // Replace the superadmin and exit without binding a port
     if let Some(email) = &config.reset_superadmin {
         return reset_superadmin(&db_connection, email).await;
     }

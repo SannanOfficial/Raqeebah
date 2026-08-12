@@ -1,13 +1,12 @@
-use serde::Serialize;
-use serde_json::Value;
-use sqlx::PgPool;
-use uuid::Uuid;
-
 use crate::audit;
 use crate::chain;
 use crate::error::ApiResult;
 use crate::integrity::IntegrityStore;
 use crate::signing::Signer_;
+use serde::Serialize;
+use serde_json::Value;
+use sqlx::PgPool;
+use uuid::Uuid;
 
 const PAGE_SIZE: i64 = 1000;
 

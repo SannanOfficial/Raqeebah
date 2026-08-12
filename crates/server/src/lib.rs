@@ -5,7 +5,7 @@ use crate::signer_worker::SignerHandle;
 use crate::signing::Signer_;
 use axum::{
     Router,
-    routing::{get, post},
+    routing::{delete, get, post, put},
 };
 use sqlx::PgPool;
 use std::sync::Arc;
@@ -28,6 +28,10 @@ pub fn app(state: ServerState) -> Router {
             get(routes::query::list_events).post(routes::events::create),
         )
         .route("/events/batch", post(routes::events::create_batch))
+        .route(
+            "/events/{event_id}/tombstone",
+            post(routes::tombstone::tombstone_event),
+        )
         .route("/runs", get(routes::query::list_runs))
         .route("/verify/audit", get(routes::verify::verify_audit))
         .route("/verify/{service_id}", get(routes::verify::verify_service))
@@ -37,17 +41,11 @@ pub fn app(state: ServerState) -> Router {
             "/users",
             get(routes::users::list).post(routes::users::create),
         )
-        .route(
-            "/users/{user_id}",
-            axum::routing::delete(routes::users::delete),
-        )
-        .route(
-            "/users/{user_id}/role",
-            axum::routing::put(routes::users::update_role),
-        )
+        .route("/users/{user_id}", delete(routes::users::delete))
+        .route("/users/{user_id}/role", put(routes::users::update_role))
         .route(
             "/users/{user_id}/sessions",
-            axum::routing::delete(routes::users::revoke_sessions),
+            delete(routes::users::revoke_sessions),
         )
         .route(
             "/users/{user_id}/memberships",
@@ -55,7 +53,7 @@ pub fn app(state: ServerState) -> Router {
         )
         .route(
             "/users/{user_id}/memberships/{project_id}",
-            axum::routing::delete(routes::users::remove_membership),
+            delete(routes::users::remove_membership),
         )
         .with_state(state)
 }

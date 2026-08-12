@@ -1,15 +1,14 @@
-use axum::Json;
-use axum::extract::{Path, State};
-use chrono::{DateTime, Utc};
-use serde::{Deserialize, Serialize};
-use uuid::Uuid;
-
 use crate::ServerState;
 use crate::audit::{self, AuditAction, AuditEntry};
 use crate::auth::Authenticated;
 use crate::error::{ApiError, ApiResult};
 use crate::sessions;
 use crate::users::{self, Action, Role, User, require};
+use axum::Json;
+use axum::extract::{Path, State};
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 #[derive(Deserialize)]
 pub struct CreateUserRequest {

@@ -1,10 +1,9 @@
-use chrono::{DateTime, TimeDelta, Utc};
-use sqlx::PgPool;
-use uuid::Uuid;
-
 use crate::error::{ApiError, ApiResult};
 use crate::keys;
 use crate::users::{Role, User};
+use chrono::{DateTime, TimeDelta, Utc};
+use sqlx::PgPool;
+use uuid::Uuid;
 
 pub const COOKIE_NAME: &str = "raqeebah_session";
 

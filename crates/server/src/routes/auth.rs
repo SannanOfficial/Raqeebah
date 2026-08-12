@@ -1,3 +1,8 @@
+use crate::ServerState;
+use crate::audit::{self, AuditAction, AuditEntry};
+use crate::error::ApiResult;
+use crate::sessions;
+use crate::users;
 use axum::Json;
 use axum::extract::State;
 use axum::response::IntoResponse;
@@ -5,12 +10,6 @@ use axum_extra::extract::CookieJar;
 use axum_extra::extract::cookie::{Cookie, SameSite};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-
-use crate::ServerState;
-use crate::audit::{self, AuditAction, AuditEntry};
-use crate::error::ApiResult;
-use crate::sessions;
-use crate::users;
 
 #[derive(Deserialize)]
 pub struct LoginRequest {

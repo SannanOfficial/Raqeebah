@@ -1,13 +1,12 @@
-use axum::Json;
-use axum::extract::{Path, State};
-use uuid::Uuid;
-
 use crate::ServerState;
 use crate::auth::Authenticated;
 use crate::error::{ApiError, ApiResult};
 use crate::routes::query::authorise_project;
 use crate::users::{Action, require};
 use crate::verify::{self, AuditVerificationReport, VerificationReport};
+use axum::Json;
+use axum::extract::{Path, State};
+use uuid::Uuid;
 
 pub async fn verify_service(
     State(state): State<ServerState>,
