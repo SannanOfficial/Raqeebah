@@ -5,6 +5,7 @@ pub struct Environment {
     pub signing_key_path: String,
     pub integrity_store_path: String,
     pub admin_token: Option<String>,
+    pub create_superadmin: Option<String>,
 }
 
 impl Environment {
@@ -37,6 +38,8 @@ impl Environment {
             .or_else(|| std::env::var("ADMIN_TOKEN").ok())
             .filter(|t| !t.is_empty());
 
+        let create_superadmin = flag(&args, "--create-superadmin");
+
         Ok(Environment {
             database_url,
             enable_vector,
@@ -44,6 +47,7 @@ impl Environment {
             signing_key_path,
             integrity_store_path,
             admin_token,
+            create_superadmin,
         })
     }
 }

@@ -46,4 +46,5 @@ pub mod partitions;
 pub mod routes;
 pub mod signer_worker;
 pub mod signing;
+pub mod users;
 pub mod verify;

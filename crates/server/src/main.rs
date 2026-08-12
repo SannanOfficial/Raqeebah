@@ -1,6 +1,6 @@
 use server::environment::Environment;
 use server::{ServerState, app, capabilities, db, partitions};
-use server::{integrity, signer_worker, signing};
+use server::{integrity, signer_worker, signing, users};
 use std::sync::Arc;
 
 #[tokio::main]
@@ -13,6 +13,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let db_connection = db::connect(&config.database_url).await?;
     sqlx::query("SELECT 1").execute(&db_connection).await?;
     tracing::info!("database connected");
+
+    if let Some(email) = &config.create_superadmin {
+        return create_superadmin(&db_connection, email).await;
+    }
 
     let capabilities =
         capabilities::detect_and_apply(&db_connection, config.enable_vector, config.embedding_dims)
@@ -42,12 +46,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if config.admin_token.is_none() {
         tracing::warn!(
             "ADMIN_TOKEN is not set; service registration is open to anyone who \
-         can reach this server — set it before exposing the server publicly"
+             can reach this server — set it before exposing the server publicly"
         );
     }
 
     let signer = Arc::new(signer);
-
     let signer_worker =
         signer_worker::spawn(db_connection.clone(), integrity.clone(), signer.clone());
 
@@ -64,5 +67,24 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing::info!(address = %listener.local_addr()?, "server listening");
     axum::serve(listener, app(state)).await?;
 
+    Ok(())
+}
+
+async fn create_superadmin(
+    db: &sqlx::PgPool,
+    email: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let password = rpassword::prompt_password("Password for the new superadmin: ")?;
+    let confirm = rpassword::prompt_password("Confirm password: ")?;
+
+    if password != confirm {
+        return Err("passwords did not match".into());
+    }
+
+    let id = users::create_user(db, email, &password, users::Role::Superadmin)
+        .await
+        .map_err(|e| e.to_string())?;
+
+    tracing::info!(%id, email, "superadmin created");
     Ok(())
 }
