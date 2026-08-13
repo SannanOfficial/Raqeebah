@@ -20,10 +20,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         return reset_superadmin(&db_connection, email).await;
     }
 
-    // Ahead of everything below on purpose. `ensure_superadmin` prompts or
-    // fails when there is none, and the very situation this repairs is deleted
-    // users; the rest mints a signing key, creates extensions and builds
-    // partitions, none of which a repair run should do.
     if let Some(mode) = config.repair_audit_actors {
         return repair_audit_actors(&db_connection, mode).await;
     }
@@ -35,6 +31,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .await;
 
     partitions::ensure_partitions(&db_connection, 3, capabilities.trigram).await?;
+
+    if let Err(e) = partitions::warn_on_default_partition(&db_connection).await {
+        tracing::warn!(error = %e, "could not check the default partition");
+    }
 
     let signer = signing::load_or_create(std::path::Path::new(&config.signing_key_path))?;
     tracing::info!(key_id = %signer.key_id(), "signing key ready");
@@ -49,8 +49,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             ticker.tick().await;
+
             if let Err(e) = partitions::ensure_partitions(&timer_pool, 3, timer_trigram).await {
                 tracing::error!(error = %e, "partition creation failed");
+            }
+
+            if let Err(e) = partitions::warn_on_default_partition(&timer_pool).await {
+                tracing::warn!(error = %e, "could not check the default partition");
             }
         }
     });
