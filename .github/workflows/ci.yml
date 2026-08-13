@@ -14,6 +14,29 @@ env:
 jobs:
   rust:
     runs-on: ubuntu-latest
+
+    # The integration tests stand up a schema per test in this database. They
+    # skip when none is configured, which keeps `cargo test` usable for someone
+    # without Postgres — but the harness refuses to skip when CI is set, so a
+    # green build here can never mean no integration test ran.
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: raqeebah_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/raqeebah_test
+
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
 
