@@ -137,12 +137,20 @@ CREATE INDEX tombstones_event_idx ON tombstones (event_id);
 -- A single global chain rather than one per service: audit entries are
 -- infrequent and unpartitioned, so there is no reason to split them.
 --
--- actor_email is stored alongside user_id so an entry still names who acted
--- after the user row is deleted and the foreign key nulls out.
+-- user_id carries no foreign key, and must not. It is the first input to the
+-- entry's content hash, so an ON DELETE action would rewrite a hashed column
+-- and every entry the departed user ever wrote would stop reproducing its own
+-- digest — the chain would report content tampering where a routine account
+-- deletion happened. A referential action is run by the system, so it would
+-- also bypass the REVOKE below: the one write to this table the append-only
+-- hardening cannot stop.
+--
+-- The column is a snapshot of who acted, not a live reference to a row that
+-- may outlive them, and actor_email is stored beside it to name them.
 CREATE TABLE audit_log (
     id               UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     sequence_number  BIGINT NOT NULL UNIQUE,
-    user_id          UUID REFERENCES users(id) ON DELETE SET NULL,
+    user_id          UUID,
     actor_email      TEXT,
     action           TEXT NOT NULL,
     target_id        TEXT NOT NULL,
