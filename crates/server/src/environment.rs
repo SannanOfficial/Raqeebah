@@ -1,3 +1,13 @@
+/// Report what would be repaired, or write it.
+///
+/// Reporting is the default because this is the only path in the product that
+/// updates `audit_log`, and the cost of a mistyped command must be a printout.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RepairMode {
+    Report,
+    Apply,
+}
+
 pub struct Environment {
     pub database_url: String,
     pub enable_vector: bool,
@@ -6,6 +16,7 @@ pub struct Environment {
     pub integrity_store_path: String,
     pub admin_token: Option<String>,
     pub reset_superadmin: Option<String>,
+    pub repair_audit_actors: Option<RepairMode>,
     pub session_lifetime_days: i64,
     pub secure_cookies: bool,
 }
@@ -53,6 +64,28 @@ impl Environment {
         // Flag only, not an env var!
         let reset_superadmin = flag(&args, "--reset-superadmin");
 
+        // Same reasoning, and more so: an env var set once in a unit file
+        // would re-fire this on every restart.
+        let repair_audit_actors = has_flag(&args, "--repair-audit-actors").then(|| {
+            if has_flag(&args, "--apply") {
+                RepairMode::Apply
+            } else {
+                RepairMode::Report
+            }
+        });
+
+        if repair_audit_actors.is_none() && has_flag(&args, "--apply") {
+            return Err("--apply has no meaning without --repair-audit-actors".into());
+        }
+
+        if repair_audit_actors.is_some() && reset_superadmin.is_some() {
+            return Err(
+                "--reset-superadmin and --repair-audit-actors are separate one-shot \
+                 commands; run them one at a time"
+                    .into(),
+            );
+        }
+
         Ok(Environment {
             database_url,
             enable_vector,
@@ -61,10 +94,16 @@ impl Environment {
             integrity_store_path,
             admin_token,
             reset_superadmin,
+            repair_audit_actors,
             session_lifetime_days,
             secure_cookies,
         })
     }
+}
+
+/// A switch, not a parameter — `flag` would swallow the argument after it.
+fn has_flag(args: &[String], name: &str) -> bool {
+    args.iter().any(|a| a == name)
 }
 
 fn flag(args: &[String], name: &str) -> Option<String> {

@@ -12,10 +12,6 @@ the typefaces and where each is allowed, the layout and motion rules, the
 dark-mode contrast limit on the flood colour, the console's three invariants,
 and the CSS specificity trap that will otherwise cost you an hour.
 
-An earlier editorial-register variant lived at `/` with the poster at `/v2`.
-It has been deleted and the poster now owns `/`. Anything referring to
-"variant a/b", a `v2` path or a `.v2-*` class is stale.
-
 ## Stack facts that differ from older Next.js
 
 - **Next.js 16.3** with the App Router. Turbopack is the default for both
@@ -31,12 +27,11 @@ It has been deleted and the poster now owns `/`. Anything referring to
 
 Every technical claim on the page must trace to the parent repo — `README.md`
 or `crates/server/migrations/`. The product is described in present tense with
-no development-status caveats; that was the author's decision. Do not invent
-features, benchmarks, testimonials, or customer counts.
+no development-status caveats. Do not invent features, benchmarks, testimonials
+or customer counts.
 
-`src/lib/site.ts` holds the repo URL, contact email and author name. The GitHub
-URL there is **inferred from the git author and needs confirming** — it is
-marked with a TODO.
+`src/lib/site.ts` holds the repo URL, contact email and author name — one place
+to correct any of them.
 
 ## Contact form
 

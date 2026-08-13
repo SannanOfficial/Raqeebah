@@ -1,6 +1,6 @@
-use server::environment::Environment;
+use server::environment::{Environment, RepairMode};
 use server::{ServerState, app, capabilities, db, partitions, sessions};
-use server::{integrity, signer_worker, signing, users};
+use server::{integrity, live, repair, signer_worker, signing, users};
 use std::io::{IsTerminal, Write};
 use std::sync::Arc;
 
@@ -18,6 +18,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Replace the superadmin and exit without binding a port
     if let Some(email) = &config.reset_superadmin {
         return reset_superadmin(&db_connection, email).await;
+    }
+
+    // Ahead of everything below on purpose. `ensure_superadmin` prompts or
+    // fails when there is none, and the very situation this repairs is deleted
+    // users; the rest mints a signing key, creates extensions and builds
+    // partitions, none of which a repair run should do.
+    if let Some(mode) = config.repair_audit_actors {
+        return repair_audit_actors(&db_connection, mode).await;
     }
 
     ensure_superadmin(&db_connection).await?;
@@ -72,6 +80,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         signer,
         integrity,
         signer_worker,
+        live: live::LiveHandle::new(),
     };
 
     let listener = tokio::net::TcpListener::bind("0.0.0.0:3000").await?;
@@ -164,4 +173,144 @@ async fn reset_superadmin(
     }
 
     Ok(())
+}
+
+async fn repair_audit_actors(
+    db: &sqlx::PgPool,
+    mode: RepairMode,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let plan = repair::plan(db).await.map_err(|e| e.to_string())?;
+
+    println!(
+        "Scanned {} audit entries. {} reproduce their content hash, {} do not.",
+        plan.scanned,
+        plan.reproducing,
+        plan.scanned - plan.reproducing
+    );
+
+    if plan.nothing_to_do() {
+        println!("Nothing to repair.");
+        return Ok(());
+    }
+
+    if !plan.suspect.is_empty() {
+        println!("\nRefusing to write.\n");
+        println!(
+            "{} do not reproduce their content hash but still hold an actor id:\n",
+            entries(plan.suspect.len())
+        );
+        for suspect in &plan.suspect {
+            println!(
+                "  seq {:>6}  {:<18}  {}",
+                suspect.sequence_number, suspect.action, suspect.actor_id
+            );
+        }
+        println!(
+            "\nThe foreign key only ever nulled this column, so a mismatch on a populated\n\
+             actor is a different change — something wrote to these rows directly. Repairing\n\
+             around it would tidy away the evidence.\n\n\
+             Nothing was written. Investigate these entries first."
+        );
+        return Err("refused: entries changed by something other than the foreign key".into());
+    }
+
+    if !plan.recovered.is_empty() {
+        println!(
+            "Candidate actor ids drawn from the log: {}\n",
+            plan.candidates
+        );
+        println!("  seq     action              actor                     recovered actor id");
+        for recovery in &plan.recovered {
+            println!(
+                "  {:>6}  {:<18}  {:<24}  {}",
+                recovery.sequence_number,
+                recovery.action,
+                recovery.actor_email.as_deref().unwrap_or("(none)"),
+                recovery.actor_id
+            );
+        }
+        println!(
+            "\nEach id reproduces its entry's stored content hash — a digest written before\n\
+             the id was destroyed, and one this command never rewrites. A wrong id cannot\n\
+             produce it."
+        );
+    }
+
+    if !plan.unrecovered.is_empty() {
+        println!(
+            "\n{} not explained by any actor id present in the log:\n",
+            entries(plan.unrecovered.len())
+        );
+        for entry in &plan.unrecovered {
+            println!(
+                "  seq {:>6}  {:<18}  {}",
+                entry.sequence_number,
+                entry.action,
+                entry.actor_email.as_deref().unwrap_or("(none)")
+            );
+        }
+        println!(
+            "\nAn id is unrecoverable when the actor never appeared as the target of an\n\
+             entry. These will remain content hash mismatches."
+        );
+    }
+
+    if plan.foreign_key_present {
+        println!(
+            "\naudit_log.user_id still has a foreign key to users(id). The ids this recovers\n\
+             belong to deleted users, so every write would be rejected. Apply the migration\n\
+             20260813061500_audit_actor_is_not_a_reference.sql first."
+        );
+        return Err("refused: the foreign key is still in place".into());
+    }
+
+    if !plan.can_update {
+        println!(
+            "\nThis database role cannot UPDATE audit_log — and that is correct. The table is\n\
+             append-only for the application, and the repair must not weaken that. Re-run\n\
+             with the owner role used to apply migrations:\n\n\
+             \x20 --repair-audit-actors --apply --database-url \"$OWNER_DATABASE_URL\"\n\n\
+             Nothing was changed."
+        );
+        return Err("refused: no UPDATE privilege on audit_log".into());
+    }
+
+    if mode == RepairMode::Report {
+        println!(
+            "\nNothing was written. Re-run with --apply to write {} ids.",
+            plan.recovered.len()
+        );
+        return Ok(());
+    }
+
+    if plan.recovered.is_empty() {
+        println!("\nNothing recoverable to write.");
+        return Ok(());
+    }
+
+    let sequence_number = repair::apply(db, &plan).await.map_err(|e| e.to_string())?;
+
+    println!(
+        "\nRepaired {}. {} remain mismatched.",
+        entries(plan.recovered.len()),
+        plan.unrecovered.len()
+    );
+    println!("Recorded as audit entry {sequence_number} (repair_audit_actors).");
+    println!("\nRun GET /verify/audit to confirm the chain, including its signatures.");
+
+    tracing::info!(
+        repaired = plan.recovered.len(),
+        sequence_number,
+        "audit actor ids repaired"
+    );
+
+    Ok(())
+}
+
+fn entries(n: usize) -> String {
+    if n == 1 {
+        "1 audit entry".to_string()
+    } else {
+        format!("{n} audit entries")
+    }
 }

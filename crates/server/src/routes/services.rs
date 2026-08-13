@@ -3,6 +3,7 @@ use crate::audit::{self, AuditAction, AuditEntry};
 use crate::auth::Authenticated;
 use crate::error::{ApiError, ApiResult};
 use crate::keys;
+use crate::live::{Notice, NoticeBody};
 use crate::users::{Action, require};
 use axum::Json;
 use axum::extract::{Path, State};
@@ -97,6 +98,14 @@ pub async fn register(
     tx.commit().await?;
 
     state.signer_worker.notify_audit(outcome.sequence_number);
+
+    state.live.publish(Notice {
+        project_id,
+        service_id,
+        body: NoticeBody::ServiceRegistered {
+            process_name: process_name.to_string(),
+        },
+    });
 
     tracing::info!(
         %service_id,

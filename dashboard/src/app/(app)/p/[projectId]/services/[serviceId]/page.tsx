@@ -64,6 +64,7 @@ export default async function ServiceTerminalPage({
           initial={page.data}
           query={{ service: [serviceId], limit: String(MAX_LIMIT) }}
           emptyLabel="This service has not sent anything yet."
+          liveScope={{ serviceId }}
         />
       ) : (
         <ErrorPanel

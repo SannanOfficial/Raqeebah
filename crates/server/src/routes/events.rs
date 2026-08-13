@@ -2,6 +2,8 @@ use crate::ServerState;
 use crate::auth::AuthenticatedService;
 use crate::chain::{self, IncomingEvent};
 use crate::error::{ApiError, ApiResult};
+use crate::live::{self, Notice, NoticeBody};
+use crate::routes::query::EventRecord;
 use axum::Json;
 use axum::extract::State;
 use chrono::{DateTime, TimeDelta, Utc};
@@ -115,6 +117,7 @@ impl EventRequest {
 async fn ingest(
     state: &ServerState,
     service_id: uuid::Uuid,
+    project_id: uuid::Uuid,
     events: Vec<IncomingEvent>,
 ) -> ApiResult<Vec<EventResponse>> {
     let mut tx = state.db.begin().await?;
@@ -123,6 +126,18 @@ async fn ingest(
 
     if let Some(head) = outcomes.iter().rev().find(|o| o.inserted) {
         state.signer_worker.notify(service_id, head.sequence_number);
+    }
+
+    // Skipped entirely when nobody is watching, which is the ordinary case.
+    // The saving is building the records, not the send.
+    let records = if state.live.is_watched() {
+        build_records(service_id, events, &outcomes)
+    } else {
+        Vec::new()
+    };
+
+    if !records.is_empty() {
+        publish(state, project_id, service_id, records);
     }
 
     Ok(outcomes
@@ -135,12 +150,77 @@ async fn ingest(
         .collect())
 }
 
+fn build_records(
+    service_id: uuid::Uuid,
+    events: Vec<IncomingEvent>,
+    outcomes: &[chain::WriteOutcome],
+) -> Vec<EventRecord> {
+    events
+        .into_iter()
+        .zip(outcomes)
+        .filter_map(|(event, outcome)| {
+            let (id, created_at) = outcome.id.zip(outcome.created_at)?;
+            Some(EventRecord {
+                id,
+                service_id,
+                line_count: chain::line_count(event.message.as_deref()),
+                run_id: event.run_id,
+                sequence_number: outcome.sequence_number,
+                status: event.status,
+                message: event.message,
+                metadata: event.metadata,
+                timestamp: event.timestamp,
+                created_at,
+                tombstoned: false,
+            })
+        })
+        .collect()
+}
+
+/// One notice per ingest call.
+///
+/// Publishing per event would evict the whole ring on a large batch and hand
+/// every subscriber a lag, and would cost the client one state update per
+/// line rather than per request.
+fn publish(
+    state: &ServerState,
+    project_id: uuid::Uuid,
+    service_id: uuid::Uuid,
+    records: Vec<EventRecord>,
+) {
+    // A genuinely-inserted `init` is exactly-once per run, enforced by
+    // `one_lifecycle_event_per_run`. A run that never sends one is still
+    // announced by its events; this only enriches.
+    for record in records.iter().filter(|r| r.status == "init") {
+        state.live.publish(Notice {
+            project_id,
+            service_id,
+            body: NoticeBody::RunStarted {
+                run_id: record.run_id.clone(),
+                started_at: record.timestamp,
+            },
+        });
+    }
+
+    state.live.publish(Notice {
+        project_id,
+        service_id,
+        body: live::events_body(records),
+    });
+}
+
 pub async fn create(
     State(state): State<ServerState>,
     auth: AuthenticatedService<EventRequest>,
 ) -> ApiResult<Json<EventResponse>> {
     validate(&auth.payload)?;
-    let results = ingest(&state, auth.service_id, vec![auth.payload.into_incoming()]).await?;
+    let results = ingest(
+        &state,
+        auth.service_id,
+        auth.project_id,
+        vec![auth.payload.into_incoming()],
+    )
+    .await?;
     Ok(Json(
         results.into_iter().next().expect("one event in, one out"),
     ))
@@ -167,7 +247,7 @@ pub async fn create_batch(
     }
 
     let incoming: Vec<IncomingEvent> = events.into_iter().map(|e| e.into_incoming()).collect();
-    let results = ingest(&state, auth.service_id, incoming).await?;
+    let results = ingest(&state, auth.service_id, auth.project_id, incoming).await?;
 
     let inserted = results.iter().filter(|r| r.inserted).count();
     let duplicates = results.len() - inserted;

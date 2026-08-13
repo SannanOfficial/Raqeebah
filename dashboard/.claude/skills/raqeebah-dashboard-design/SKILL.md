@@ -46,13 +46,11 @@ Two rules, both load-bearing:
   never as large fills, and always beside the status word, so nothing is
   encoded by colour alone.
 
-**`on-flood` is fixed near-white in both schemes, and that is a bug fix.** The
-website's `.rq-plate-tab` uses `color: var(--rq-paper)`, which inverts to
-near-black in dark mode: `#0b0b0c` on `#4a4eff` is **3.58:1**, under AA for its
-0.69rem text. The 4.96:1 its own skill cites is the ratio for near-*white* on
-flood — right intent, wrong token. Do not reintroduce `var(--rq-paper)` as a
-knockout colour. (`website/` still has this bug; fixing it there is a separate
-job.)
+**`on-flood` is fixed near-white in both schemes, and it has to be.** Using
+`var(--rq-paper)` as a knockout colour inverts it to near-black in dark mode:
+`#0b0b0c` on `#4a4eff` is **3.58:1**, under AA for small text. The 4.96:1
+usually cited for that pairing is the ratio for near-*white* on flood — right
+intent, wrong token. Do not reintroduce `var(--rq-paper)` here.
 
 ### The terminal — the one surface that does not follow the theme
 
@@ -113,6 +111,13 @@ carry no message, and a shell shows nothing when a process starts. The status
 word goes in the gutter, on the `sent` line. A tombstoned event is the
 exception and still shows a marker: it *did* print something, and a blank cell
 would say the process was silent.
+
+**Live records go into their own state and join the memo last.** The dedupe
+takes the first occurrence of an id, so the server's copy wins over a pushed
+one — which matters because the server's copy may be tombstoned, and a
+`[content redacted]` row must never be overwritten by a record that was pushed
+before the redaction. The existing sort and `atBottom` ref handle the rest, so
+a live append follows the reader only when they are already at the bottom.
 
 **Paging is an IntersectionObserver sentinel at the top of the scroller**, not a
 button. The observer is rebuilt on every `[cursor, loading, error]` change — a
@@ -315,6 +320,49 @@ service is four hours out" into "the fleet is four hours out".
 `LiveRefresh` uses `router.refresh()` rather than a client refetch: it merges
 the new RSC payload without discarding client state, so filter focus, scroll
 position, expanded rows and appended pages all survive.
+
+### The live stream
+
+`GET /api/stream` is a Route Handler that forwards the session cookie to the
+backend's `/live` and hands the body straight back. It never parses a frame —
+the hop is transport, and that is what keeps the backend private.
+
+**It is Server-Sent Events, and it has to be.** A Next Route Handler returns a
+`Response` and cannot upgrade a connection, so a WebSocket cannot pass through
+the BFF; the alternatives are exposing the Rust port to the browser or running
+a custom Node server, and both give up something the BFF is there to protect.
+`axum::response::sse` is in axum's default build, so the backend side costs no
+feature flag.
+
+Three rules the transport imposes:
+
+- **`Cache-Control: no-transform` on the route**, not just `no-store`. A
+  compressed event stream buffers, and a buffered event stream looks dead. Next
+  gzips by default, so this is not theoretical. `X-Accel-Buffering: no` covers
+  nginx, and a 2 KiB comment on connect covers Safari, which paints nothing
+  until its first buffer fills.
+- **`signal: request.signal` on the upstream fetch.** That single line is the
+  whole teardown chain: closed tab → aborted request → closed socket → the
+  backend drops the subscription and returns its seat. Without it every
+  abandoned tab leaves one behind for good.
+- **A non-200 is terminal for `EventSource`** and it will never retry. That is
+  what stops a refused client hammering, so a refusal must be forwarded as a
+  status, never as a stream that closes. The cost is that a 502 while the
+  backend restarts is terminal too, which is why `use-event-stream.ts` carries
+  its own backoff.
+
+**What travels down it is decided at connect time, not inferred.** A subscriber
+narrowed to a run or a service gets whole records and appends them; everything
+else gets a count and calls `router.refresh()`. Deriving that from the
+narrowing would be wrong for an events table filtered to one service, which
+wants a refresh rather than a thousand appended rows.
+
+**Reconnecting loses whatever arrived while it was down**, and the events
+cursor runs backwards, so there is no "everything since X" query to ask. Both
+`lagged` and `reconnected` therefore mean the same thing to a caller — refetch
+— and the terminal's dedupe-by-id merges the result. For the same reason the
+backend never sets an SSE `id:`: advertising a resume token it cannot honour
+would be worse than not offering one.
 
 ## What the UI must never misstate
 

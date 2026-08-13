@@ -43,6 +43,7 @@ export default async function RunTerminalPage({
           initial={page.data}
           query={{ run: runId, limit: String(MAX_LIMIT) }}
           emptyLabel="No events under this run id."
+          liveScope={{ runId }}
         />
       ) : (
         <ErrorPanel

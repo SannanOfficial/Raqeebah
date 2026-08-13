@@ -55,7 +55,7 @@ export default async function EventsPage({
             Every line, in the order the server recorded it.
           </p>
         </div>
-        <LiveRefresh />
+        <LiveRefresh projectId={projectId} />
       </div>
 
       <EventFiltersBar

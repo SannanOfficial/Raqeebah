@@ -9,11 +9,6 @@ A kinetic editorial poster. Built from 3px rules and solid blocks — never
 hairlines. Stark ground, near-black ink, one flood colour: ultramarine. No
 gradients, no shadows, no border radius.
 
-> An earlier editorial-register variant (slate, verdigris, hairlines) lived at
-> `/` alongside this one. It has been deleted. If you find `.raq-lede`,
-> `.raq-spine`, `Section.tsx` or a `v2` path referenced anywhere, it is a stale
-> reference — remove it.
-
 ## The idea
 
 **One object, three verbs.** The page has a single interactive thing — a live
@@ -25,16 +20,10 @@ table:
 - **search** — filters those same rows.
 - **alter / redact** — breaks or preserves that same chain.
 
-A visitor learns one grammar and is done. Guard this hard: the page previously
-carried four separate demos — a strip chart with lane toggles, a search with a
-mode switch, a run comparison, and a register of the visitor's own clicks —
-roughly fifteen controls and four novel diagrams. It was rejected as "too much
-going on". **Do not add a second interactive surface.** If a capability needs
+A visitor learns one grammar and is done. Guard this hard: four demos and
+fifteen controls is what this replaced, and the page was unreadable.
+**Do not add a second interactive surface.** If a capability needs
 demonstrating, express it through the console or leave it to static copy.
-
-Deliberately cut, and not to be reinstated without asking: the run comparison;
-the "this page has been watching you" session register; and the search's
-full-text/metadata mode toggle (one box, one behaviour).
 
 ## Colour and theming
 
@@ -201,8 +190,7 @@ Every technical claim must trace to the parent repo's `README.md` or
   `crates/server/migrations/` — the server does **not** run migrations itself.
 - The server binds `0.0.0.0:3000`, hardcoded.
 
-The name is left untranslated — no Arabic script, no gloss. That was the
-author's call.
+The name is left untranslated — no Arabic script, no gloss.
 
 ## Checks that matter here
 
@@ -212,15 +200,7 @@ Beyond the usual build and lint:
 - The console drivable by keyboard alone, with a visible focus ring on every
   stop. There are ~17, exactly one of which is the row radio group; if that
   climbs a lot, the page is growing controls again.
-- When driving the page from a script, **wait for a row radio to exist**, not
-  for a table row. The empty-state row renders server-side, so "a row exists"
-  is true before hydration — which silently measures the pre-hydration page and
-  produces false failures.
 - Reduced motion: table populated and static, everything still operable.
 - Theme toggle: switches both ways, persists across reload, follows the system
   when nothing is stored, and no flash on load.
-- The three console invariants above, each of which has a check in the session's
-  `verify-console.mjs`.
-- **Restart the production server after every rebuild.** A server left running
-  across a rebuild serves stale chunk hashes, the JS 500s, and the page silently
-  stops hydrating — which looks exactly like a broken demo.
+- The three console invariants above.

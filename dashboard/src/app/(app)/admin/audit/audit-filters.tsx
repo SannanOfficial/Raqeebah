@@ -34,6 +34,7 @@ const ACTIONS = [
   "revoke_membership",
   "create_project",
   "reset_superadmin",
+  "repair_audit_actors",
 ] as const;
 
 const ACTOR_LABEL: Record<string, string> = {

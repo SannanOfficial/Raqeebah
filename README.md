@@ -25,7 +25,7 @@ On the user end, there's a dashboard for creating projects, adding users, settin
 ### Getting Started
 1. Download the raqeebah CLI on your server, and run `raqeebah init server`.
 2. Access the live dashboard at the provided IP to set up your projects, users, generate API keys, etc.
-3. At places of data sending, set up raqeebah processes using the example commands above or the SDKs depending on your setup, and start monitoring on your dashboard. The dashboard is realtime and uses websockets.
+3. At places of data sending, set up raqeebah processes using the example commands above or the SDKs depending on your setup, and start monitoring on your dashboard. The dashboard is realtime: it holds an authenticated event stream open, so new events, runs and services appear as they arrive.
 For detailed documentation, visit https://raqeebah.syedsannan.com. Have suggestions? Use the Issues section of the repository, or contact me using the form on the website.
 
 This project is licensed under the MIT license as included in the LICENSE file.

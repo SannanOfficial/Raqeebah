@@ -14,6 +14,7 @@ import {
 import { EmptyState } from "@/components/data/empty-state";
 import { ErrorPanel } from "@/components/data/error-panel";
 import { Timestamp } from "@/components/data/timestamp";
+import { LiveRefresh } from "@/components/live/live-refresh";
 import { RunFiltersBar } from "./run-filters";
 import { listServices, tryListRuns } from "@/lib/api/resources";
 import {
@@ -55,11 +56,14 @@ export default async function RunsPage({
 
   return (
     <main className="flex-1 px-4 py-5">
-      <div className="mb-4">
-        <h1 className="text-lg font-semibold tracking-tight">Runs</h1>
-        <p className="mt-0.5 text-sm text-muted-foreground">
-          Events grouped by the run that produced them.
-        </p>
+      <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="text-lg font-semibold tracking-tight">Runs</h1>
+          <p className="mt-0.5 text-sm text-muted-foreground">
+            Events grouped by the run that produced them.
+          </p>
+        </div>
+        <LiveRefresh projectId={projectId} />
       </div>
 
       <RunFiltersBar services={services} filters={filters} />

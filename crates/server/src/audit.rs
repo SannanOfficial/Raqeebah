@@ -29,6 +29,7 @@ pub enum AuditAction {
     RevokeMembership,
     RevokeSessions,
     ResetSuperadmin,
+    RepairAuditActors,
     Login,
     LoginFailed,
 }
@@ -49,6 +50,7 @@ impl AuditAction {
             AuditAction::RevokeMembership => "revoke_membership",
             AuditAction::RevokeSessions => "revoke_sessions",
             AuditAction::ResetSuperadmin => "reset_superadmin",
+            AuditAction::RepairAuditActors => "repair_audit_actors",
             AuditAction::Login => "login",
             AuditAction::LoginFailed => "login_failed",
         }
@@ -228,6 +230,7 @@ mod tests {
             AuditAction::RevokeMembership,
             AuditAction::RevokeSessions,
             AuditAction::ResetSuperadmin,
+            AuditAction::RepairAuditActors,
             AuditAction::Login,
             AuditAction::LoginFailed,
         ];

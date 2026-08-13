@@ -22,6 +22,7 @@ pub struct IncomingEvent {
 }
 
 pub struct WriteOutcome {
+    pub id: Option<Uuid>,
     pub sequence_number: i64,
     pub chain_hash: String,
     /// False when the event was already recorded and this was a retry.
@@ -84,7 +85,7 @@ fn random_salt() -> [u8; 16] {
     salt
 }
 
-fn line_count(message: Option<&str>) -> i32 {
+pub(crate) fn line_count(message: Option<&str>) -> i32 {
     message
         .map(|m| m.lines().count().max(1) as i32)
         .unwrap_or(1)
@@ -114,6 +115,7 @@ pub async fn write_events(
 
             if existing.is_some() {
                 outcomes.push(WriteOutcome {
+                    id: None,
                     sequence_number,
                     chain_hash: previous_hash.clone(),
                     inserted: false,
@@ -135,14 +137,14 @@ pub async fn write_events(
             &content_hash,
         );
 
-        let inserted: Option<(i64, DateTime<Utc>)> = sqlx::query_as(
+        let inserted: Option<(Uuid, i64, DateTime<Utc>)> = sqlx::query_as(
             "INSERT INTO events ( \
                 idempotency_key, service_id, run_id, sequence_number, status, \
                 message, content_salt, content_hash, chain_hash, line_count, \
                 metadata, timestamp \
              ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) \
              ON CONFLICT DO NOTHING \
-             RETURNING sequence_number, created_at",
+             RETURNING id, sequence_number, created_at",
         )
         .bind(&event.idempotency_key)
         .bind(service_id)
@@ -160,10 +162,11 @@ pub async fn write_events(
         .await?;
 
         match inserted {
-            Some((_, created_at)) => {
+            Some((id, _, created_at)) => {
                 sequence_number = next_sequence;
                 previous_hash = chain_hash.clone();
                 outcomes.push(WriteOutcome {
+                    id: Some(id),
                     sequence_number: next_sequence,
                     chain_hash,
                     inserted: true,
@@ -172,6 +175,7 @@ pub async fn write_events(
             }
             None => {
                 outcomes.push(WriteOutcome {
+                    id: None,
                     sequence_number,
                     chain_hash: previous_hash.clone(),
                     inserted: false,

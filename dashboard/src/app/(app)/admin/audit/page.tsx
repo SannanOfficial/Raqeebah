@@ -33,6 +33,7 @@ const NOTABLE = new Set([
   "reset_superadmin",
   "revoke_sessions",
   "revoke_membership",
+  "repair_audit_actors",
 ]);
 
 export default async function AuditPage({

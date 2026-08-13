@@ -21,6 +21,17 @@ const nextConfig: NextConfig = {
   async headers() {
     return [
       {
+        // Ahead of the catch-all, and different from it: an event stream must
+        // not be compressed or buffered on the way out. `no-store` would also
+        // be wrong here — it is `no-cache` plus `no-transform` that keeps a
+        // proxy from holding frames back until a buffer fills.
+        source: "/api/stream",
+        headers: [
+          { key: "Cache-Control", value: "no-cache, no-transform" },
+          { key: "X-Accel-Buffering", value: "no" },
+        ],
+      },
+      {
         // Nothing here is cacheable by a shared cache: every response is
         // scoped to one session, and a stale verification result is worse
         // than none.

@@ -1,12 +1,22 @@
 "use client";
 
-import { useEffect, useSyncExternalStore, useTransition } from "react";
+import { useEffect, useRef, useSyncExternalStore, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { PauseIcon, PlayIcon } from "lucide-react";
 
 import { cn } from "@/lib/utils";
+import { useEventStream } from "@/lib/live/use-event-stream";
+import { usePageVisible } from "@/lib/use-page-visible";
 
-const INTERVAL_MS = 15_000;
+/** Only reached while the stream is down. */
+const FALLBACK_INTERVAL_MS = 15_000;
+
+/**
+ * A burst of separate ingest calls would otherwise be a burst of refreshes.
+ * Trailing edge, so the last one wins and the reader sees one update.
+ */
+const COALESCE_MS = 750;
+
 const STORAGE_KEY = "rq-live-paused";
 const CHANGE_EVENT = "rq-live-change";
 
@@ -29,7 +39,7 @@ function subscribe(onChange: () => void) {
   };
 }
 
-function getSnapshot(): boolean {
+function getSnapshot() {
   try {
     return window.localStorage.getItem(STORAGE_KEY) === "1";
   } catch {
@@ -37,52 +47,66 @@ function getSnapshot(): boolean {
   }
 }
 
-/** Must be a constant — it cannot read storage, and a fresh value would loop. */
-function getServerSnapshot(): boolean {
+function getServerSnapshot() {
   return false;
 }
 
 /**
- * Re-renders the page's server components on an interval.
+ * Keeps a list view current.
  *
- * `router.refresh()` rather than a client-side refetch: it merges the new RSC
- * payload without discarding client state, so filter focus, scroll position,
- * expanded rows and any pages appended by "load more" all survive. Refetching
- * into a client store would mean duplicating every row renderer.
+ * The stream is the engine; the poll is what is left when the stream is down.
+ * A project-wide subscriber is told only that something changed and how much,
+ * never the records themselves — a list wants to re-render from the server,
+ * not to have a thousand rows pushed into it.
  */
-export function LiveRefresh({ className }: { className?: string }) {
+export function LiveRefresh({
+  projectId,
+  className,
+}: {
+  projectId: string;
+  className?: string;
+}) {
   const router = useRouter();
-  const paused = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
   const [isPending, startTransition] = useTransition();
+  const paused = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
+  const visible = usePageVisible();
+
+  const coalesce = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  function refreshSoon() {
+    if (coalesce.current) clearTimeout(coalesce.current);
+    coalesce.current = setTimeout(() => {
+      startTransition(() => router.refresh());
+    }, COALESCE_MS);
+  }
+
+  const status = useEventStream({
+    projectId,
+    enabled: !paused && visible,
+    onTally: refreshSoon,
+    onDesync: refreshSoon,
+  });
+
+  const live = status === "open";
 
   useEffect(() => {
-    if (paused) return;
+    return () => {
+      if (coalesce.current) clearTimeout(coalesce.current);
+    };
+  }, []);
 
-    const tick = () => {
-      // A timer queued just before the tab hid can still fire, and refreshing
-      // a hidden tab is pure waste.
+  // The old poll, kept for exactly the window where the stream is not
+  // carrying anything. When it is healthy this never fires.
+  useEffect(() => {
+    if (paused || live) return;
+
+    const id = setInterval(() => {
       if (document.visibilityState !== "visible") return;
       startTransition(() => router.refresh());
-    };
+    }, FALLBACK_INTERVAL_MS);
 
-    let id = window.setInterval(tick, INTERVAL_MS);
-
-    const onVisibility = () => {
-      window.clearInterval(id);
-      if (document.visibilityState === "visible") {
-        // Catch up at once rather than making the reader wait out a full
-        // interval on a view they have just come back to.
-        tick();
-        id = window.setInterval(tick, INTERVAL_MS);
-      }
-    };
-
-    document.addEventListener("visibilitychange", onVisibility);
-    return () => {
-      window.clearInterval(id);
-      document.removeEventListener("visibilitychange", onVisibility);
-    };
-  }, [paused, router]);
+    return () => clearInterval(id);
+  }, [paused, live, router]);
 
   function toggle() {
     try {
@@ -101,7 +125,7 @@ export function LiveRefresh({ className }: { className?: string }) {
         aria-hidden
         className={cn(
           "h-0.5 w-8 transition-colors",
-          isPending ? "bg-flood" : "bg-rule",
+          isPending ? "bg-flood" : live ? "bg-success" : "bg-rule",
         )}
       />
       <button
@@ -115,7 +139,7 @@ export function LiveRefresh({ className }: { className?: string }) {
         ) : (
           <PauseIcon className="size-3" aria-hidden />
         )}
-        {paused ? "Paused" : "Live"}
+        {paused ? "Paused" : live ? "Live" : "Polling"}
       </button>
     </div>
   );

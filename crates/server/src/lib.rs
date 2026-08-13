@@ -1,6 +1,7 @@
 use crate::capabilities::Capabilities;
 use crate::environment::Environment;
 use crate::integrity::IntegrityStore;
+use crate::live::LiveHandle;
 use crate::signer_worker::SignerHandle;
 use crate::signing::Signer_;
 use axum::{
@@ -18,6 +19,7 @@ pub struct ServerState {
     pub signer: Arc<Signer_>,
     pub integrity: IntegrityStore,
     pub signer_worker: SignerHandle,
+    pub live: LiveHandle,
 }
 
 pub fn app(state: ServerState) -> Router {
@@ -32,6 +34,7 @@ pub fn app(state: ServerState) -> Router {
             get(routes::services::list),
         )
         .route("/analytics", get(routes::analytics::overview))
+        .route("/live", get(routes::stream::live))
         .route("/audit", get(routes::audit::list))
         .route("/services/register", post(routes::services::register))
         .route(
@@ -84,7 +87,9 @@ pub mod environment;
 pub mod error;
 pub mod integrity;
 pub mod keys;
+pub mod live;
 pub mod partitions;
+pub mod repair;
 pub mod routes;
 pub mod sessions;
 pub mod signer_worker;

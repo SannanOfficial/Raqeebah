@@ -19,6 +19,7 @@ export default async function ProjectLayout({
     { href: `/p/${projectId}/events` as Route, label: "Events" },
     { href: `/p/${projectId}/runs` as Route, label: "Runs" },
     { href: `/p/${projectId}/services` as Route, label: "Services" },
+    { href: `/p/${projectId}/compare` as Route, label: "Compare" },
     { href: `/p/${projectId}/integrity` as Route, label: "Integrity" },
   ];
 

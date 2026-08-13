@@ -9,12 +9,15 @@ import {
   useRef,
   useState,
 } from "react";
+import { useRouter } from "next/navigation";
 
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { formatClock, formatDay, formatLagMs, plural } from "@/lib/format";
 import { toSearchParams, type UrlParams } from "@/lib/query/filters";
+import { useEventStream } from "@/lib/live/use-event-stream";
 import { useMounted } from "@/lib/use-mounted";
+import { usePageVisible } from "@/lib/use-page-visible";
 import type { EventPage, EventRecord } from "@/lib/api/types";
 
 /**
@@ -31,14 +34,25 @@ export function EventTerminal({
   initial,
   query,
   emptyLabel,
+  liveScope,
+  className,
+  fill = false,
 }: {
   projectId: string;
   initial: EventPage;
   /** The `/api/events` filter that produced `initial`, for paging. */
   query: UrlParams;
   emptyLabel: string;
+  /** Narrows the live stream to this panel. Omitted, nothing is pushed. */
+  liveScope?: { runId?: string; serviceId?: string };
+  className?: string;
+  /** Take the height the parent gives instead of capping at 70vh. */
+  fill?: boolean;
 }) {
+  const router = useRouter();
+  const visible = usePageVisible();
   const [older, setOlder] = useState<EventRecord[][]>([]);
+  const [live, setLive] = useState<EventRecord[]>([]);
   const [cursor, setCursor] = useState(initial.next_cursor);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -63,7 +77,7 @@ export function EventTerminal({
   const rows = useMemo(() => {
     const seen = new Set<string>();
     const merged: EventRecord[] = [];
-    for (const event of [initial.events, ...older].flat()) {
+    for (const event of [initial.events, ...older, live].flat()) {
       if (seen.has(event.id)) continue;
       seen.add(event.id);
       merged.push(event);
@@ -83,7 +97,7 @@ export function EventTerminal({
         Date.parse(a.timestamp) - Date.parse(b.timestamp) ||
         a.sequence_number - b.sequence_number,
     );
-  }, [initial.events, older]);
+  }, [initial.events, older, live]);
 
   // Opens at the newest line, the way a terminal is already scrolled when you
   // look at it.
@@ -134,11 +148,6 @@ export function EventTerminal({
     setLoading(true);
     setError(null);
 
-    const element = scroller.current;
-    if (element) {
-      anchor.current = { height: element.scrollHeight, top: element.scrollTop };
-    }
-
     const params = toSearchParams(
       query,
       new URLSearchParams({ project_id: projectId, cursor }),
@@ -151,16 +160,25 @@ export function EventTerminal({
       const body = await response.json();
 
       if (!response.ok) {
-        anchor.current = null;
         setError(body?.message ?? "Could not load earlier events.");
         return;
       }
 
+      // Captured here rather than before the fetch, and in the same
+      // synchronous block as the prepend: a live record arriving mid-fetch
+      // would otherwise consume the anchor for its own commit, leaving the
+      // real prepend to jump the view.
       const page = body as EventPage;
+      const element = scroller.current;
+      if (element) {
+        anchor.current = {
+          height: element.scrollHeight,
+          top: element.scrollTop,
+        };
+      }
       setOlder((previous) => [...previous, page.events]);
       setCursor(page.next_cursor);
     } catch {
-      anchor.current = null;
       setError("Could not reach the server.");
     } finally {
       inFlight.current = false;
@@ -201,13 +219,29 @@ export function EventTerminal({
     return () => observer.disconnect();
   }, [cursor, loading, error]);
 
+  useEventStream({
+    projectId,
+    serviceId: liveScope?.serviceId,
+    runId: liveScope?.runId,
+    enabled: Boolean(liveScope) && visible,
+    onRecords: (records) => setLive((previous) => [...previous, ...records]),
+    // Anything missed means the buffer can no longer be trusted to be
+    // complete. The server's page becomes the truth again and the buffer
+    // starts clean, which is also what stops it growing without bound over a
+    // long session.
+    onDesync: () => {
+      setLive([]);
+      router.refresh();
+    },
+  });
+
   // Computed up front and read by index. Carrying a `lastDay` through the map
   // would be a mutation during render, which is exactly the pattern React 19
   // rejects — and it would misbehave the moment a render is interrupted.
   const days = rows.map((event) => formatDay(event.timestamp, mounted));
 
   return (
-    <div>
+    <div className={cn(fill && "flex h-full min-w-0 flex-col", className)}>
       <p className="mb-2 text-right text-xs text-muted-foreground">
         {plural(rows.length, "record")} loaded
       </p>
@@ -221,7 +255,10 @@ export function EventTerminal({
         }}
         // Native scroll anchoring compensates for content inserted above the
         // viewport too, and lands after the layout effect that already did it.
-        className="max-h-[70vh] overflow-auto border border-rule [overflow-anchor:none]"
+        className={cn(
+          "overflow-auto border border-rule [overflow-anchor:none]",
+          fill ? "min-h-0 flex-1" : "max-h-[70vh]",
+        )}
       >
         <div ref={sentinel} aria-hidden className="h-px w-full" />
 

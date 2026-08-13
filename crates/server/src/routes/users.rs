@@ -187,21 +187,32 @@ pub async fn delete(
         return Err(ApiError::Forbidden);
     }
 
-    // Audit entries referencing this user null their user_id on delete but
-    // keep actor_email, so the record of what they did survives them.
+    // One transaction, so the deletion and the record of it cannot come apart.
+    // The audit entries this user already wrote keep both their actor id and
+    // actor_email: user_id carries no foreign key, precisely so that deleting
+    // an account cannot rewrite a hashed column.
+    let mut tx = state.db.begin().await?;
+
     sqlx::query("DELETE FROM users WHERE id = $1")
         .bind(target_id)
-        .execute(&state.db)
+        .execute(&mut *tx)
         .await?;
 
-    record_audit(
-        &state,
-        &actor,
-        AuditAction::DeleteUser,
-        target_id.to_string(),
-        serde_json::json!({ "email": target_email, "role": target_role }),
+    let outcome = audit::record(
+        &mut tx,
+        AuditEntry {
+            actor_id: Some(actor.id),
+            actor_email: Some(actor.email.clone()),
+            action: AuditAction::DeleteUser,
+            target_id: target_id.to_string(),
+            details: serde_json::json!({ "email": target_email, "role": target_role }),
+        },
     )
     .await?;
+
+    tx.commit().await?;
+
+    state.signer_worker.notify_audit(outcome.sequence_number);
 
     Ok(Json(serde_json::json!({ "ok": true })))
 }

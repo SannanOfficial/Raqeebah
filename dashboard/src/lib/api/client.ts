@@ -5,7 +5,7 @@ import { notFound, redirect } from "next/navigation";
 
 export const SESSION_COOKIE = "raqeebah_session";
 
-const BASE_URL = process.env.RQ_API_URL ?? "http://127.0.0.1:3000";
+export const BASE_URL = process.env.RQ_API_URL ?? "http://127.0.0.1:3000";
 const DEFAULT_TIMEOUT_MS = 10_000;
 
 /**
@@ -70,7 +70,7 @@ export class ApiClientError extends Error {
   }
 }
 
-function buildUrl(path: string, query: ApiRequest["query"]): string {
+export function buildUrl(path: string, query: ApiRequest["query"]): string {
   const url = new URL(path, BASE_URL);
   if (query) {
     for (const [key, value] of Object.entries(query)) {

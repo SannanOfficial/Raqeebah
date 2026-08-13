@@ -1,36 +1,29 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Raqeebah dashboard
 
-## Getting Started
+The web interface to the Raqeebah server in `../crates/server/`. Sign in, read
+the event register, tail a run or a service in terminal view, compare several
+side by side, manage services and users, and verify the hash chains.
 
-First, run the development server:
+## Running it
+
+It needs the Rust server up first. Copy `.env.example` to `.env` and set
+`RQ_API_URL` if the server is not on `http://127.0.0.1:3000`.
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+npm install
+npm run dev      # port 3001 — the Rust server takes 3000
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+The browser never contacts the Rust server directly. Every read is made
+server-to-server by a Server Component forwarding the session cookie, which is
+why there is no CORS layer and why the Rust server can bind to loopback.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Checks
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+```bash
+npm run check    # eslint, tsc, and the design invariants
+npm run build    # catches what dev does not
+```
 
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+`CLAUDE.md` in this directory covers the architecture, the design system and
+the Next.js 16 behaviours this app depends on.
