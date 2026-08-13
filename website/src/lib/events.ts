@@ -12,7 +12,7 @@
  * would desync server and client rendering.
  */
 
-export const LANES = ["run", "sdk", "watch", "hook"] as const;
+export const LANES = ["run", "watch", "sdk"] as const;
 export type Lane = (typeof LANES)[number];
 
 export type SeedEvent = {
@@ -44,12 +44,12 @@ export const EVENTS: SeedEvent[] = [
   { seq: 13, runId: "run_c14d", service: "billing-cron", lane: "sdk", status: "failure", time: "02:00:27", message: "gateway timeout after 8000ms", metadata: { host: "web-02", env: "prod", gateway: "stripe" } },
   { seq: 14, runId: "run_c14d", service: "billing-cron", lane: "run", status: "failure", time: "02:00:35", message: "billing.nightly aborted", metadata: { host: "web-02", env: "prod", charged: 812 } },
 
-  { seq: 15, runId: "run_2b70", service: "api", lane: "hook", status: "log", time: "09:14:02", message: "GET /v1/invoices 200", metadata: { host: "web-01", env: "prod", ms: 42 } },
-  { seq: 16, runId: "run_2b70", service: "api", lane: "hook", status: "log", time: "09:14:03", message: "GET /v1/customers 200", metadata: { host: "web-01", env: "prod", ms: 31 } },
-  { seq: 17, runId: "run_2b70", service: "api", lane: "hook", status: "failure", time: "09:14:06", message: "POST /v1/charges 502 upstream", metadata: { host: "web-01", env: "prod", ms: 8004 } },
-  { seq: 18, runId: "run_2b70", service: "api", lane: "hook", status: "log", time: "09:14:07", message: "GET /v1/invoices 200", metadata: { host: "web-03", env: "prod", ms: 38 } },
-  { seq: 19, runId: "run_2b70", service: "api", lane: "hook", status: "log", time: "09:14:09", message: "rate limit applied to key svc_9d", metadata: { host: "web-03", env: "prod", ms: 2 } },
-  { seq: 20, runId: "run_2b70", service: "api", lane: "hook", status: "log", time: "09:14:12", message: "GET /v1/reports 200", metadata: { host: "web-03", env: "staging", ms: 96 } },
+  { seq: 15, runId: "run_2b70", service: "api", lane: "sdk", status: "log", time: "09:14:02", message: "GET /v1/invoices 200", metadata: { host: "web-01", env: "prod", ms: 42 } },
+  { seq: 16, runId: "run_2b70", service: "api", lane: "sdk", status: "log", time: "09:14:03", message: "GET /v1/customers 200", metadata: { host: "web-01", env: "prod", ms: 31 } },
+  { seq: 17, runId: "run_2b70", service: "api", lane: "sdk", status: "failure", time: "09:14:06", message: "POST /v1/charges 502 upstream", metadata: { host: "web-01", env: "prod", ms: 8004 } },
+  { seq: 18, runId: "run_2b70", service: "api", lane: "sdk", status: "log", time: "09:14:07", message: "GET /v1/invoices 200", metadata: { host: "web-03", env: "prod", ms: 38 } },
+  { seq: 19, runId: "run_2b70", service: "api", lane: "sdk", status: "log", time: "09:14:09", message: "rate limit applied to key svc_9d", metadata: { host: "web-03", env: "prod", ms: 2 } },
+  { seq: 20, runId: "run_2b70", service: "api", lane: "sdk", status: "log", time: "09:14:12", message: "GET /v1/reports 200", metadata: { host: "web-03", env: "staging", ms: 96 } },
 
   { seq: 21, runId: "run_5e91", service: "ingest-worker", lane: "run", status: "init", time: "09:12:00", message: "worker.start pid=8812", metadata: { host: "job-01", env: "prod" } },
   { seq: 22, runId: "run_5e91", service: "ingest-worker", lane: "run", status: "log", time: "09:12:04", message: "fetched 412 rows from queue", metadata: { host: "job-01", env: "prod", rows: 412 } },
@@ -63,8 +63,8 @@ export const EVENTS: SeedEvent[] = [
   { seq: 29, runId: "run_a33c", service: "report-gen", lane: "watch", status: "log", time: "06:01:29", message: "audit.log changed +3 lines", metadata: { host: "job-02", env: "prod", file: "audit.log" } },
   { seq: 30, runId: "run_a33c", service: "report-gen", lane: "sdk", status: "success", time: "06:02:00", message: "report.monthly complete", metadata: { host: "job-02", env: "prod", rows: 20933 } },
 
-  { seq: 31, runId: "run_71fd", service: "api", lane: "hook", status: "log", time: "11:02:10", message: "GET /v1/invoices 200", metadata: { host: "web-02", env: "staging", ms: 55 } },
-  { seq: 32, runId: "run_71fd", service: "api", lane: "hook", status: "failure", time: "11:02:14", message: "payment declined insufficient_funds", metadata: { host: "web-02", env: "staging", customer: "cus_77de" } },
+  { seq: 31, runId: "run_71fd", service: "api", lane: "sdk", status: "log", time: "11:02:10", message: "GET /v1/invoices 200", metadata: { host: "web-02", env: "staging", ms: 55 } },
+  { seq: 32, runId: "run_71fd", service: "api", lane: "sdk", status: "failure", time: "11:02:14", message: "payment declined insufficient_funds", metadata: { host: "web-02", env: "staging", customer: "cus_77de" } },
   { seq: 33, runId: "run_71fd", service: "api", lane: "sdk", status: "log", time: "11:02:20", message: "retry scheduled in 30s", metadata: { host: "web-02", env: "staging", attempt: 1 } },
   { seq: 34, runId: "run_71fd", service: "api", lane: "sdk", status: "success", time: "11:02:51", message: "charge captured on retry", metadata: { host: "web-02", env: "staging", attempt: 2 } },
   { seq: 35, runId: "run_9c04", service: "ingest-worker", lane: "watch", status: "log", time: "13:40:00", message: "inbox.txt changed +1 line", metadata: { host: "job-01", env: "prod", file: "inbox.txt" } },

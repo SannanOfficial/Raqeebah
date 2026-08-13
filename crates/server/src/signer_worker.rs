@@ -11,6 +11,10 @@ const EVENTS_PER_SIGNATURE: i64 = 100;
 const MAX_SIGNATURE_INTERVAL: Duration = Duration::from_secs(5);
 const TICK_INTERVAL: Duration = Duration::from_secs(1);
 
+/// How long the shutdown flush may take before the rest of the drain proceeds
+/// without it. Unsigned heads are recoverable; a hung shutdown is not.
+const FLUSH_TIMEOUT: Duration = Duration::from_secs(5);
+
 #[derive(Debug, Clone, Copy)]
 pub enum WriteNotice {
     Event {
@@ -84,10 +88,17 @@ impl AuditPending {
     }
 }
 
-pub fn spawn(pg: PgPool, integrity: IntegrityStore, signer: Arc<Signer_>) -> SignerHandle {
+/// The `JoinHandle` is returned separately rather than stored in the handle,
+/// because `SignerHandle` is `Clone` and lives in `ServerState` while a
+/// `JoinHandle` is neither.
+pub fn spawn(
+    pg: PgPool,
+    integrity: IntegrityStore,
+    signer: Arc<Signer_>,
+) -> (SignerHandle, tokio::task::JoinHandle<()>) {
     let (tx, rx) = mpsc::channel(1024);
-    tokio::spawn(run(rx, pg, integrity, signer));
-    SignerHandle { tx }
+    let worker = tokio::spawn(run(rx, pg, integrity, signer));
+    (SignerHandle { tx }, worker)
 }
 
 async fn run(
@@ -111,8 +122,12 @@ async fn run(
         tokio::select! {
             notice = rx.recv() => {
                 let Some(notice) = notice else {
-                    tracing::info!("signing worker shutting down");
-                    return;
+                    // The channel closes only once every `SignerHandle` has
+                    // dropped, which happens after the server stops serving —
+                    // so no further notice can ever arrive and this flush is
+                    // final. Keying off the shutdown flag instead would flush
+                    // while writes were still landing, then do it again.
+                    break;
                 };
 
                 match notice {
@@ -161,6 +176,68 @@ async fn run(
             }
         }
     }
+
+    flush(&pg, &integrity, &signer, &mut pending, &mut audit_pending).await;
+}
+
+/// Signs everything still held, ignoring the batching rule.
+///
+/// `due()` is a batching heuristic and there will be no later tick to satisfy
+/// it, so the final pass signs regardless. Safe to run unconditionally because
+/// `sign_service` re-reads the head from Postgres and inserts `ON CONFLICT DO
+/// NOTHING` — a redundant signature costs a round trip and changes nothing.
+///
+/// Without this, a service that wrote just before shutdown and never writes
+/// again leaves its chain head unsigned indefinitely: an active service
+/// self-heals on its next write, a quiet one never does.
+async fn flush(
+    pg: &PgPool,
+    integrity: &IntegrityStore,
+    signer: &Arc<Signer_>,
+    pending: &mut HashMap<Uuid, Pending>,
+    audit_pending: &mut Option<AuditPending>,
+) {
+    let outstanding: Vec<Uuid> = pending
+        .iter()
+        .filter(|(_, p)| p.latest_sequence > p.last_signed_sequence)
+        .map(|(id, _)| *id)
+        .collect();
+
+    let audit_outstanding = audit_pending
+        .as_ref()
+        .is_some_and(|p| p.latest_sequence > p.last_signed_sequence);
+
+    if outstanding.is_empty() && !audit_outstanding {
+        tracing::info!("signing worker stopped with nothing outstanding");
+        return;
+    }
+
+    tracing::info!(
+        services = outstanding.len(),
+        audit = audit_outstanding,
+        "signing worker flushing before shutdown"
+    );
+
+    // Bounded, because this is two round trips per service and a server with
+    // thousands of quiet services would otherwise eat the whole grace window.
+    let drain = async {
+        for service_id in outstanding {
+            sign_service(pg, integrity, signer, service_id, pending).await;
+        }
+        if audit_outstanding {
+            sign_audit(pg, signer, audit_pending).await;
+        }
+    };
+
+    match tokio::time::timeout(FLUSH_TIMEOUT, drain).await {
+        Ok(()) => tracing::info!("signing worker flushed"),
+        Err(_) => tracing::error!(
+            remaining = pending.len(),
+            "signing flush timed out; some chain heads are unsigned until their next write"
+        ),
+    }
+
+    pending.clear();
 }
 
 async fn sign_service(

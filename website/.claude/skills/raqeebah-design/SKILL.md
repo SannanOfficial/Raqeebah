@@ -16,7 +16,7 @@ log table (`src/components/Console.tsx`) — and everything happens to that same
 table:
 
 - **live** — rows arrive and tail off the top. The `source` column shows which
-  of the four collection points delivered each line.
+  of the three collection points delivered each line.
 - **search** — filters those same rows.
 - **alter / redact** — breaks or preserves that same chain.
 

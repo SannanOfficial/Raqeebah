@@ -8,7 +8,7 @@ import { EVENTS, type SeedEvent } from "@/lib/events";
 /**
  * One table. Three things you can do to it.
  *
- *   live    lines arrive; `source` shows which of the four ways in delivered
+ *   live    lines arrive; `source` shows which of the three ways in delivered
  *           each one, so the collection points need no second diagram
  *   search  filters these same rows
  *   alter   breaks this same chain — redact wipes the message and it holds

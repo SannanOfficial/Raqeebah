@@ -169,8 +169,13 @@ pub fn classify(status: u16, code: &str) -> Disposition {
         // events sit in the buffer.
         "stale_timestamp" => Disposition::Retry,
 
-        // Ingest never produces this today; only the SSE subscriber cap does.
-        // A reverse proxy might, so classify it rather than assume.
+        // The server meters ingestion per service, so this is now an ordinary
+        // answer rather than an exotic one: it means "too fast", not "wrong".
+        // Retrying is what keeps a throttled sender lossless — the events stay
+        // buffered and go out once the bucket refills. The response carries a
+        // `Retry-After`, which this does not yet read; the backoff below is
+        // already jittered and capped at a minute, so honouring the header
+        // would be a refinement rather than a fix.
         "rate_limited" => Disposition::Retry,
 
         "bad_request" => Disposition::Malformed,

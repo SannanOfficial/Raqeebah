@@ -25,6 +25,32 @@ const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(15);
 const REAUTH_INTERVAL: Duration = Duration::from_secs(30);
 const RECONNECT_HINT: Duration = Duration::from_secs(5);
 const DENIED_RETRY: Duration = Duration::from_secs(300);
+const SUBSCRIBER_RETRY: Duration = Duration::from_secs(30);
+
+/// How far past the ordinary hint a shutdown may spread reconnections.
+const SHUTDOWN_SPREAD: Duration = Duration::from_secs(30);
+
+/// When a client should come back after a shutdown.
+///
+/// Base plus jitter, never jitter alone: nobody should return *before* the old
+/// process has finished exiting, so the floor stays at the ordinary hint.
+///
+/// The spread is the point. Every connected browser holds the same 5s hint, so
+/// without it all of them — up to the full 256 seats — reconnect on the same
+/// tick, each costing a session lookup and a project authorisation against a
+/// ten-connection pool, aimed at a process still running its startup work.
+/// Spreading over half a minute turns that into a handful per second.
+///
+/// Takes its entropy as an argument so the window can be tested.
+fn reconnect_after(spread: u64) -> Duration {
+    RECONNECT_HINT + Duration::from_millis(spread % (SHUTDOWN_SPREAD.as_millis() as u64 + 1))
+}
+
+fn random_spread() -> u64 {
+    let mut bytes = [0u8; 8];
+    getrandom::fill(&mut bytes).expect("OS entropy source unavailable");
+    u64::from_le_bytes(bytes)
+}
 
 /// Enough bytes to push past a proxy or a browser that will not paint a
 /// stream until its first buffer fills.
@@ -176,12 +202,19 @@ pub async fn live(
 ) -> ApiResult<impl IntoResponse> {
     authorise_project(&state, &user, params.project_id).await?;
 
-    let subscription = state.live.subscribe().ok_or(ApiError::RateLimited)?;
+    // A seat frees when a person closes a tab, not in milliseconds — and a full
+    // house of 256 will not clear inside the dashboard's own first backoff step.
+    let subscription = state
+        .live
+        .subscribe()
+        .ok_or_else(|| ApiError::rate_limited(SUBSCRIBER_RETRY))?;
     let token = jar
         .get(sessions::COOKIE_NAME)
         .map(|cookie| cookie.value().to_owned());
 
     let scoped = params.service_id.is_some() || params.run_id.is_some();
+
+    let shutdown = state.shutdown.clone();
 
     let body = async_stream::stream! {
         let Subscription { mut rx, seat: _seat } = subscription;
@@ -231,6 +264,19 @@ pub async fn live(
                         }
                     }
                 }
+                _ = shutdown.wait() => {
+                    // Deliberately not `denied`: the dashboard treats that as a
+                    // permanent refusal and never reconnects, so reusing it
+                    // would leave every open tab dead after a routine restart.
+                    // An unrecognised event name is ignored by EventSource
+                    // while its `retry` is still honoured, which is exactly the
+                    // degradation we want.
+                    yield Ok(Event::default()
+                        .event("shutdown")
+                        .retry(reconnect_after(random_spread()))
+                        .data("{}"));
+                    break;
+                }
             }
         }
     };
@@ -239,4 +285,31 @@ pub async fn live(
         [(HeaderName::from_static("x-accel-buffering"), "no")],
         Sse::new(body).keep_alive(KeepAlive::new().interval(KEEPALIVE_INTERVAL)),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A shutdown must never tell a client to come back *sooner* than normal —
+    /// that would aim the reconnect at a process still on its way down. The
+    /// floor is the ordinary hint and the spread only ever adds to it.
+    #[test]
+    fn a_shutdown_reconnect_hint_stays_within_its_window() {
+        let upper = RECONNECT_HINT + SHUTDOWN_SPREAD;
+
+        for spread in [0, 1, 999, 15_000, 30_000, 30_001, u64::MAX] {
+            let hint = reconnect_after(spread);
+            assert!(hint >= RECONNECT_HINT, "{spread} produced {hint:?}");
+            assert!(hint <= upper, "{spread} produced {hint:?}");
+        }
+    }
+
+    /// If every client got the same hint the spread would be decorative, and
+    /// 256 subscribers would reconnect on one tick.
+    #[test]
+    fn the_hint_actually_spreads() {
+        let first = reconnect_after(0);
+        assert!((0..40_000).any(|spread| reconnect_after(spread) != first));
+    }
 }

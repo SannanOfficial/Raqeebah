@@ -2,6 +2,8 @@ use crate::capabilities::Capabilities;
 use crate::environment::Environment;
 use crate::integrity::IntegrityStore;
 use crate::live::LiveHandle;
+use crate::ratelimit::RateLimiter;
+use crate::shutdown::Shutdown;
 use crate::signer_worker::SignerHandle;
 use crate::signing::Signer_;
 use axum::{
@@ -20,6 +22,8 @@ pub struct ServerState {
     pub integrity: IntegrityStore,
     pub signer_worker: SignerHandle,
     pub live: LiveHandle,
+    pub limits: RateLimiter,
+    pub shutdown: Shutdown,
 }
 
 pub fn app(state: ServerState) -> Router {
@@ -90,9 +94,11 @@ pub mod integrity;
 pub mod keys;
 pub mod live;
 pub mod partitions;
+pub mod ratelimit;
 pub mod repair;
 pub mod routes;
 pub mod sessions;
+pub mod shutdown;
 pub mod signer_worker;
 pub mod signing;
 pub mod users;

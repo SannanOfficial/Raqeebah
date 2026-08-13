@@ -14,6 +14,9 @@ const FLUSH_INTERVAL: Duration = Duration::from_millis(100);
 /// failing server is not hammered, short enough that a ten-second flush still
 /// gets tens of chances at a server that is coming back up.
 const DRAIN_BACKOFF: Duration = Duration::from_millis(250);
+
+/// How long delivery must go untroubled before recovery is announced.
+const RECOVERY_QUIET: Duration = Duration::from_secs(5);
 const BASE_BACKOFF: Duration = Duration::from_millis(500);
 const MAX_BACKOFF: Duration = Duration::from_secs(60);
 
@@ -89,6 +92,7 @@ pub fn spawn(
                 credential,
                 attempt: 0,
                 was_failing: false,
+                last_trouble: None,
             };
             sender.run(&flushing, &stopped);
         }
@@ -107,6 +111,13 @@ struct Sender {
     credential: Credential,
     attempt: u32,
     was_failing: bool,
+    last_trouble: Option<Instant>,
+}
+
+#[derive(Clone, Copy)]
+enum Trouble {
+    Throttled,
+    Unreachable,
 }
 
 impl Sender {
@@ -144,7 +155,12 @@ impl Sender {
                 }
                 Err(Transient(message)) => {
                     self.release(&claimed.ids);
-                    self.failing(&message);
+                    self.failing(Trouble::Unreachable, &message);
+                    self.backoff(flushing);
+                }
+                Err(Throttled(message)) => {
+                    self.release(&claimed.ids);
+                    self.failing(Trouble::Throttled, &message);
                     self.backoff(flushing);
                 }
             }
@@ -216,7 +232,16 @@ fn bisect<S: BatchSink>(
     match sink.attempt(ids, payloads) {
         Attempt::Delivered => Ok(()),
         Attempt::Fatal(e) => Err(Fatal(e)),
-        Attempt::Transient(m) => Err(Transient(m)),
+        // The wire code is on the front of the rendered error, so a throttle
+        // can be told apart from an outage without threading a second field
+        // through the bisection.
+        Attempt::Transient(m) => {
+            if m.starts_with("rate_limited") {
+                Err(Throttled(m))
+            } else {
+                Err(Transient(m))
+            }
+        }
         Attempt::Malformed(e) => {
             if ids.len() == 1 {
                 sink.discard(ids[0], &e);
@@ -274,18 +299,43 @@ impl Sender {
     /// One line when it starts failing, one when it recovers — never one per
     /// attempt. A wrapper that prints a retry line every second during an
     /// outage is worse than the outage.
-    fn failing(&mut self, message: &str) {
-        if !self.was_failing {
-            eprintln!("raqeebah: cannot reach the server ({message}); events are being buffered.");
-            self.was_failing = true;
+    ///
+    /// Recovery is only announced after a quiet period, which matters under
+    /// throttling: a rate-limited sender alternates refusal and success many
+    /// times a second, and a strictly edge-triggered pair would turn that into
+    /// exactly the flood this exists to prevent.
+    fn failing(&mut self, trouble: Trouble, message: &str) {
+        self.last_trouble = Some(Instant::now());
+
+        if self.was_failing {
+            return;
+        }
+        self.was_failing = true;
+
+        match trouble {
+            Trouble::Throttled => eprintln!(
+                "raqeebah: the server is rate limiting this service ({message}); \
+                 events are being buffered and will be delivered as it allows."
+            ),
+            Trouble::Unreachable => eprintln!(
+                "raqeebah: cannot reach the server ({message}); events are being buffered."
+            ),
         }
     }
 
     fn recovered(&mut self) {
-        if self.was_failing {
-            eprintln!("raqeebah: server reachable again; buffered events are being delivered.");
-            self.was_failing = false;
+        if !self.was_failing {
+            return;
         }
+        if self
+            .last_trouble
+            .is_some_and(|at| at.elapsed() < RECOVERY_QUIET)
+        {
+            return;
+        }
+        self.was_failing = false;
+        self.last_trouble = None;
+        eprintln!("raqeebah: buffered events are being delivered again.");
     }
 
     /// Waits before the next attempt.
@@ -320,9 +370,13 @@ impl Sender {
 
 enum SendError {
     Fatal(ServerError),
+    /// Worth trying again. The flag separates "the server said slow down" from
+    /// "the server did not answer", which read very differently to whoever is
+    /// watching the terminal.
     Transient(String),
+    Throttled(String),
 }
-use SendError::{Fatal, Transient};
+use SendError::{Fatal, Throttled, Transient};
 
 fn report_fatal(e: &ServerError) {
     eprintln!(
@@ -407,6 +461,7 @@ mod tests {
             },
             attempt: 0,
             was_failing: false,
+            last_trouble: None,
         }
     }
 

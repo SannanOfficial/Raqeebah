@@ -86,15 +86,15 @@ export default function Home() {
                 </section>
 
                 <div className="mt-24 grid gap-16 md:grid-cols-2">
-                    {/* --- Four ways in ------------------------------------------- */}
+                    {/* --- Three ways in ------------------------------------------ */}
                     <section aria-labelledby="ways-title">
-                        <SectionTab>four ways in</SectionTab>
+                        <SectionTab>three ways in</SectionTab>
                         <h2 id="ways-title" className="rq-plate-title mt-3">
                             Whatever writes it, we take it
                         </h2>
                         <p className="rq-body mt-4 max-w-[52ch]">
-                            All four run alongside your code, not on the Raqeebah server, and
-                            all four send the same thing the same way: an HTTP POST carrying
+                            All three run alongside your code, not on the Raqeebah server, and
+                            all three send the same thing the same way: an HTTP POST carrying
                             text, authenticated with the service&rsquo;s own API key,
                             HMAC-signed and bounded by an expiry window.
                         </p>
@@ -105,19 +105,18 @@ export default function Home() {
                                 writes.
                                 <Code>raqeebah run [project] [process] python app.py</Code>
                             </Term>
-                            <Term term="sdk" heading="Track a function">
-                                From the Rust, Python or Node.js SDK. Each tracker records its
-                                initiation, its execution, and whether it succeeded.
-                            </Term>
                             <Term term="watch" heading="Follow a file">
                                 Report changes to a text file as they happen, without touching
                                 the program that writes it.
                                 <Code>raqeebah watch [project] [process] file.txt</Code>
                             </Term>
-                            <Term term="hook" heading="Keep your logger">
-                                Attach once at startup to Python&rsquo;s <Mono>logging</Mono> or
-                                Node&rsquo;s <Mono>winston</Mono> and <Mono>pino</Mono>. Every
-                                call through it is captured and tagged.
+                            <Term term="sdk" heading="Send from your code">
+                                From the Rust, Python or Node.js SDK. Wrap a function and each
+                                tracker records its initiation, its execution and whether it
+                                succeeded — or attach once at startup to Python&rsquo;s{" "}
+                                <Mono>logging</Mono> or Node&rsquo;s <Mono>winston</Mono> and{" "}
+                                <Mono>pino</Mono>, and every call through that logger is
+                                captured and tagged.
                             </Term>
                         </dl>
 

@@ -1,6 +1,6 @@
 use server::environment::{Environment, RepairMode};
-use server::{ServerState, app, capabilities, db, partitions, sessions};
-use server::{integrity, live, repair, signer_worker, signing, users};
+use server::{ServerState, app, capabilities, db, partitions, ratelimit, sessions};
+use server::{integrity, live, repair, shutdown, signer_worker, signing, users};
 use std::io::{IsTerminal, Write};
 use std::sync::Arc;
 
@@ -15,13 +15,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     sqlx::query("SELECT 1").execute(&db_connection).await?;
     tracing::info!("database connected");
 
-    // Replace the superadmin and exit without binding a port
+    // Replace the superadmin and exit without binding a port.
+    //
+    // Both of these close the pool on the way out. It matters most for the
+    // repair path, which takes `LOCK TABLE audit_log IN SHARE ROW EXCLUSIVE
+    // MODE`: leaving that held would block the server's first audit write on
+    // its next start, until Postgres noticed the dead backend.
     if let Some(email) = &config.reset_superadmin {
-        return reset_superadmin(&db_connection, email).await;
+        let result = reset_superadmin(&db_connection, email).await;
+        db_connection.close().await;
+        return result;
     }
 
     if let Some(mode) = config.repair_audit_actors {
-        return repair_audit_actors(&db_connection, mode).await;
+        let result = repair_audit_actors(&db_connection, mode).await;
+        db_connection.close().await;
+        return result;
     }
 
     ensure_superadmin(&db_connection).await?;
@@ -42,13 +51,23 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let integrity = integrity::IntegrityStore::open(&config.integrity_store_path).await?;
     integrity::reconcile(&integrity, &db_connection).await?;
 
+    let (controller, shutdown) = shutdown::channel();
+
+    // Both timers break at a tick boundary rather than being aborted. Aborting
+    // mid-query would leave sqlx resetting that connection while `close()` is
+    // waiting for it — and their handles are retained so their pool clones are
+    // known to be gone before that close.
     let timer_pool = db_connection.clone();
     let timer_trigram = capabilities.trigram;
-    tokio::spawn(async move {
+    let timer_shutdown = shutdown.clone();
+    let partition_timer = tokio::spawn(async move {
         let mut ticker = tokio::time::interval(std::time::Duration::from_secs(86_400));
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
-            ticker.tick().await;
+            tokio::select! {
+                _ = ticker.tick() => {}
+                _ = timer_shutdown.wait() => break,
+            }
 
             if let Err(e) = partitions::ensure_partitions(&timer_pool, 3, timer_trigram).await {
                 tracing::error!(error = %e, "partition creation failed");
@@ -60,37 +79,92 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
 
+    let limits =
+        ratelimit::RateLimiter::new(config.ingest_events_per_second, config.ingest_burst_events);
+
+    if limits.rate_limiting_disabled() {
+        tracing::warn!("ingest rate limiting is disabled; a runaway sender is unbounded");
+    } else {
+        tracing::info!(
+            events_per_second = config.ingest_events_per_second,
+            burst_events = config.ingest_burst_events,
+            "ingest rate limit active"
+        );
+    }
+
     let session_pool = db_connection.clone();
-    tokio::spawn(async move {
+    let session_shutdown = shutdown.clone();
+    // The limiter's idle sweep rides this timer rather than owning one: it is
+    // the same class of housekeeping, and a fourth task would be a fourth thing
+    // to drain.
+    let session_limits = limits.clone();
+    let session_timer = tokio::spawn(async move {
         let mut ticker = tokio::time::interval(std::time::Duration::from_secs(3_600));
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
-            ticker.tick().await;
+            tokio::select! {
+                _ = ticker.tick() => {}
+                _ = session_shutdown.wait() => break,
+            }
+
             match sessions::purge_expired(&session_pool).await {
                 Ok(n) if n > 0 => tracing::debug!(purged = n, "expired sessions removed"),
                 Ok(_) => {}
                 Err(e) => tracing::error!(error = %e, "session cleanup failed"),
             }
+
+            session_limits.sweep();
         }
     });
 
     let signer = Arc::new(signer);
-    let signer_worker =
+    let (signer_worker, signer_task) =
         signer_worker::spawn(db_connection.clone(), integrity.clone(), signer.clone());
 
+    let shutdown_timeout = std::time::Duration::from_secs(config.shutdown_timeout_seconds);
+
     let state = ServerState {
-        db: db_connection,
+        db: db_connection.clone(),
         config: Arc::new(config),
         capabilities,
         signer,
-        integrity,
+        integrity: integrity.clone(),
         signer_worker,
         live: live::LiveHandle::new(),
+        limits,
+        shutdown: shutdown.clone(),
     };
 
     let listener = tokio::net::TcpListener::bind("0.0.0.0:3000").await?;
     tracing::info!(address = %listener.local_addr()?, "server listening");
-    axum::serve(listener, app(state)).await?;
+
+    let serve = axum::serve(listener, app(state)).with_graceful_shutdown(async move {
+        shutdown::signalled().await;
+        tracing::info!("shutdown requested; draining");
+        controller.trigger();
+        shutdown::arm_watchdog(shutdown_timeout);
+    });
+
+    serve.await?;
+
+    // Order below is not arbitrary. `serve` returning is what drops the Router,
+    // and with it `ServerState` — releasing the last `SignerHandle`, the last
+    // `LiveHandle` and one `PgPool` clone. Nothing here may hold a spare clone
+    // of the state, or `close()` at the end will wait forever.
+    tracing::info!("http server stopped");
+
+    let _ = tokio::join!(partition_timer, session_timer);
+
+    // The worker's channel is now closed, so it flushes and exits on its own.
+    if let Err(e) = signer_task.await {
+        tracing::error!(error = %e, "signing worker did not stop cleanly");
+    }
+
+    // After the worker, which is the last writer to it.
+    integrity.close().await;
+
+    db_connection.close().await;
+    tracing::info!("shutdown complete");
 
     Ok(())
 }

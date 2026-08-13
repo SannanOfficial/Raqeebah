@@ -23,6 +23,22 @@ pub struct Checkpoint {
 }
 
 impl IntegrityStore {
+    /// Closes the store, checkpointing the write-ahead log.
+    ///
+    /// This matters more here than for an ordinary database. WAL mode with
+    /// `synchronous = NORMAL` leaves recent commits in the `-wal` sidecar, and
+    /// this file is meant to be backed up separately from Postgres — so a `.db`
+    /// copied after an abrupt kill is missing exactly the most recent
+    /// checkpoints, which are the ones that would evidence a truncation.
+    ///
+    /// Must be called after the signing worker has finished: it is the last
+    /// writer, and closing first would make its final `record` fail against a
+    /// closed pool, leaving a signature in Postgres with no checkpoint beside
+    /// it — which the next boot's `reconcile` then reports as `Ahead`.
+    pub async fn close(&self) {
+        self.pool.close().await;
+    }
+
     pub async fn open(path: &str) -> Result<Self, sqlx::Error> {
         let options = SqliteConnectOptions::from_str(path)?
             .create_if_missing(true)

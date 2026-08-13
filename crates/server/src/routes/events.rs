@@ -10,7 +10,9 @@ use chrono::{DateTime, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-const MAX_BATCH_SIZE: usize = 1000;
+/// Public so `environment` can refuse a burst that could never admit a full
+/// batch — a limit configured below this would reject maximal batches forever.
+pub const MAX_BATCH_SIZE: usize = 1000;
 const MAX_MESSAGE_BYTES: usize = 1024 * 1024;
 const MAX_TIMESTAMP_FUTURE_HOURS: i64 = 24;
 const MAX_TIMESTAMP_PAST_DAYS: i64 = 90;
@@ -114,6 +116,22 @@ impl EventRequest {
     }
 }
 
+/// Admission control, run after the request is known to be well-formed and
+/// before the transaction opens.
+///
+/// `/services/whoami` deliberately has no budget: it is a single indexed
+/// `SELECT`, reachable only with a valid signature, and it writes nothing.
+fn admit(
+    state: &ServerState,
+    service_id: uuid::Uuid,
+    events: usize,
+) -> ApiResult<crate::ratelimit::IngestPermit> {
+    state
+        .limits
+        .admit(service_id, events)
+        .map_err(|refusal| ApiError::rate_limited(refusal.retry_after()))
+}
+
 async fn ingest(
     state: &ServerState,
     service_id: uuid::Uuid,
@@ -214,6 +232,12 @@ pub async fn create(
     auth: AuthenticatedService<EventRequest>,
 ) -> ApiResult<Json<EventResponse>> {
     validate(&auth.payload)?;
+
+    // A real binding, not `let _`, which would drop the seat immediately. This
+    // one lives to the end of the body and so is released on every exit path,
+    // including the `?` below and a client that disconnects mid-request.
+    let _permit = admit(&state, auth.service_id, 1)?;
+
     let results = ingest(
         &state,
         auth.service_id,
@@ -245,6 +269,12 @@ pub async fn create_batch(
     for event in &events {
         validate(event)?;
     }
+
+    // Charged after validation and after the size checks above, for three
+    // reasons: `events.len()` is then known to be within `MAX_BATCH_SIZE`, a
+    // malformed batch costs a service none of its budget, and a batch the
+    // server was going to reject anyway never draws the bucket down.
+    let _permit = admit(&state, auth.service_id, events.len())?;
 
     let incoming: Vec<IncomingEvent> = events.into_iter().map(|e| e.into_incoming()).collect();
     let results = ingest(&state, auth.service_id, auth.project_id, incoming).await?;
