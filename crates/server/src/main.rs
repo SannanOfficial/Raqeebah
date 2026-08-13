@@ -263,8 +263,8 @@ async fn repair_audit_actors(
     if plan.foreign_key_present {
         println!(
             "\naudit_log.user_id still has a foreign key to users(id). The ids this recovers\n\
-             belong to deleted users, so every write would be rejected. Apply the migration\n\
-             20260813061500_audit_actor_is_not_a_reference.sql first."
+             belong to deleted users, so every write would be rejected. This database predates\n\
+             the schema in crates/server/migrations/; apply the current schema first."
         );
         return Err("refused: the foreign key is still in place".into());
     }

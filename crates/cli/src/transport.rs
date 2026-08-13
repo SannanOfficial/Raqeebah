@@ -1,0 +1,205 @@
+use crate::error::{CliError, Result, ServerError};
+use crate::signing;
+use serde::de::DeserializeOwned;
+use std::time::Duration;
+use uuid::Uuid;
+
+/// Bounds the gap between signing a request and the server reading its
+/// timestamp header. The server accepts 60 seconds of lag, so a request that
+/// takes longer than this would start failing as `stale_timestamp` rather than
+/// as the timeout it actually is.
+const TOTAL_TIMEOUT: Duration = Duration::from_secs(30);
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+
+pub struct Transport {
+    agent: ureq::Agent,
+    base_url: String,
+}
+
+pub struct Credential {
+    pub service_id: Uuid,
+    pub hmac_key: String,
+}
+
+impl Transport {
+    pub fn new(base_url: &str) -> Self {
+        let config = ureq::Agent::config_builder()
+            .timeout_global(Some(TOTAL_TIMEOUT))
+            .timeout_connect(Some(CONNECT_TIMEOUT))
+            // A non-2xx carries the error envelope that decides whether to
+            // retry, bisect or stop. Raised as a transport error it would
+            // arrive as a bare status with the body discarded, and every
+            // rejection would look alike.
+            .http_status_as_error(false)
+            .build();
+
+        Transport {
+            agent: config.new_agent(),
+            base_url: base_url.trim_end_matches('/').to_string(),
+        }
+    }
+
+    /// Sends a signed request and returns the parsed response.
+    ///
+    /// The body is signed and sent as the same `&[u8]`. Serializing once and
+    /// passing the bytes through is not a micro-optimisation — re-serializing
+    /// between the two would sign one document and send another, and every
+    /// request would come back `bad_signature`.
+    ///
+    /// The timestamp is taken here, on every call including retries, because a
+    /// signature is only valid inside the server's 60-second window.
+    pub fn post_signed<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        credential: &Credential,
+        body: &[u8],
+    ) -> Result<T> {
+        let timestamp = chrono::Utc::now().timestamp();
+        let signature = signing::sign(&credential.hmac_key, timestamp, body);
+
+        let response = self
+            .agent
+            .post(format!("{}{path}", self.base_url))
+            .header(
+                signing::HEADER_SERVICE_ID,
+                credential.service_id.to_string(),
+            )
+            .header(signing::HEADER_TIMESTAMP, timestamp.to_string())
+            .header(signing::HEADER_SIGNATURE, signature)
+            .header("content-type", "application/json")
+            .send(body);
+
+        self.read(response)
+    }
+
+    /// An unauthenticated GET, used only to check that a URL is a Raqeebah
+    /// server before it is written to the config.
+    pub fn probe(&self, path: &str) -> Result<ServerError> {
+        let response = self.agent.get(format!("{}{path}", self.base_url)).call();
+
+        match self.read::<serde_json::Value>(response) {
+            // A 200 from an endpoint that requires a session means whatever is
+            // at this URL is not a Raqeebah server.
+            Ok(_) => Err(CliError::Transport(format!(
+                "{}{path} answered without asking for authentication, \
+                 so this does not look like a Raqeebah server.",
+                self.base_url
+            ))),
+            Err(CliError::Server(e)) => Ok(e),
+            Err(other) => Err(other),
+        }
+    }
+
+    fn read<T: DeserializeOwned>(
+        &self,
+        response: std::result::Result<ureq::http::Response<ureq::Body>, ureq::Error>,
+    ) -> Result<T> {
+        // With `http_status_as_error` off, an `Err` here is a genuine transport
+        // failure — DNS, refused connection, TLS, timeout — and never a status.
+        let mut response = response.map_err(|e| CliError::Transport(e.to_string()))?;
+
+        let status = response.status().as_u16();
+        let body = response
+            .body_mut()
+            .read_to_string()
+            .map_err(|e| CliError::Transport(format!("could not read the response body: {e}")))?;
+
+        if (200..300).contains(&status) {
+            return serde_json::from_str(&body).map_err(|e| {
+                CliError::Transport(format!("could not parse the server's response: {e}"))
+            });
+        }
+
+        Err(CliError::Server(parse_error(status, &body)))
+    }
+}
+
+/// Reads the server's error envelope, falling back to something usable.
+///
+/// Two shapes reach here. Handlers return `{"error", "message"}` JSON; axum's
+/// own extractor rejections — a malformed body, a missing content type —
+/// return plain text. A reverse proxy in front may return HTML. None of those
+/// should turn into a parse failure that hides the status code.
+fn parse_error(status: u16, body: &str) -> ServerError {
+    #[derive(serde::Deserialize)]
+    struct Envelope {
+        error: String,
+        message: String,
+    }
+
+    match serde_json::from_str::<Envelope>(body) {
+        Ok(e) => ServerError {
+            status,
+            code: e.error,
+            message: e.message,
+        },
+        Err(_) => ServerError {
+            status,
+            code: String::new(),
+            message: summarise(body),
+        },
+    }
+}
+
+/// Keeps an HTML error page from filling the terminal while still showing
+/// enough of it to recognise which proxy produced it.
+fn summarise(body: &str) -> String {
+    let trimmed = body.trim();
+    if trimmed.is_empty() {
+        return "the server returned no explanation".to_string();
+    }
+    let mut short: String = trimmed.chars().take(200).collect();
+    if trimmed.chars().nth(200).is_some() {
+        short.push('…');
+    }
+    short
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_error_envelope_is_read_when_present() {
+        let e = parse_error(
+            403,
+            r#"{"error":"service_revoked","message":"service is revoked"}"#,
+        );
+        assert_eq!(e.code, "service_revoked");
+        assert_eq!(e.status, 403);
+        assert_eq!(e.message, "service is revoked");
+    }
+
+    /// axum's extractor rejections are plain text, and a proxy's are HTML.
+    /// Neither may swallow the status code, because the status is what the
+    /// caller still has to act on.
+    #[test]
+    fn a_non_json_error_body_still_yields_the_status() {
+        let e = parse_error(
+            415,
+            "Expected request with `Content-Type: application/json`",
+        );
+        assert_eq!(e.status, 415);
+        assert!(e.code.is_empty());
+        assert!(e.message.contains("Content-Type"));
+
+        assert_eq!(
+            parse_error(502, "").message,
+            "the server returned no explanation"
+        );
+    }
+
+    #[test]
+    fn a_long_error_page_is_summarised() {
+        let html = "<html>".to_string() + &"x".repeat(5000);
+        let e = parse_error(502, &html);
+        assert!(e.message.len() < 400);
+        assert!(e.message.ends_with('…'));
+    }
+
+    #[test]
+    fn the_base_url_loses_its_trailing_slash() {
+        let t = Transport::new("https://example.com/");
+        assert_eq!(t.base_url, "https://example.com");
+    }
+}

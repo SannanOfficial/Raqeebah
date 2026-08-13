@@ -17,6 +17,14 @@ export interface RegisterState {
    */
   apiKey?: string;
   serviceId?: string;
+  /**
+   * Both names, because the CLI looks a service up by the pair. Events carry
+   * neither — a service is identified on the wire by its id alone — so a name
+   * mistyped at setup time is invisible afterwards. Handing back exactly what
+   * the server recorded is what makes the setup command copyable rather than
+   * transcribed.
+   */
+  projectName?: string;
   processName?: string;
 }
 
@@ -39,6 +47,7 @@ export async function register(
   return {
     apiKey: result.data.api_key,
     serviceId: result.data.service_id,
+    projectName,
     processName,
   };
 }

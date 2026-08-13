@@ -3,7 +3,7 @@
  *
  * Source of truth is `crates/server/src/routes/*.rs` and `verify.rs`. These
  * are hand-maintained because there is no schema export yet; if the two drift,
- * the Rust struct wins. Generating them from `crates/contracts` with `ts-rs`
+ * the Rust struct wins. Generating them from the Rust structs with `ts-rs`
  * would remove that risk and is worth doing once the shape settles.
  *
  * Every timestamp is an RFC 3339 string, not a Date — JSON has no date type,
@@ -15,28 +15,39 @@ export type Role = "viewer" | "admin" | "superadmin";
 export const ROLES: readonly Role[] = ["viewer", "admin", "superadmin"];
 
 /**
- * `init`, `success` and `failure` are lifecycle transitions, at most one of
- * each per run. `log` is unbounded content.
+ * `init`, `success`, `failure` and `finished` are lifecycle transitions, at
+ * most one of each per run. `log` is unbounded content.
+ *
+ * `finished` means the sender saw the run end but could not judge how. The CLI
+ * wrapper reports it for any non-zero exit code, because plenty of programs
+ * exit non-zero without failing — grep finding nothing, diff finding a
+ * difference. Calling those failures would be an assertion the sender cannot
+ * support.
  */
-export type EventStatus = "init" | "success" | "failure" | "log";
+export type EventStatus = "init" | "success" | "failure" | "finished" | "log";
 
 export const EVENT_STATUSES: readonly EventStatus[] = [
   "init",
   "log",
   "success",
   "failure",
+  "finished",
 ];
 
 /**
  * `open` means no terminal event has arrived. That may mean still running,
  * abandoned, or a long-lived process that never terminates — the data cannot
  * distinguish them, so neither should the UI.
+ *
+ * `finished` is the narrower case `open` used to swallow: a terminal event did
+ * arrive, and it declined to call the run a success or a failure.
  */
-export type RunOutcome = "succeeded" | "failed" | "open";
+export type RunOutcome = "succeeded" | "failed" | "finished" | "open";
 
 export const RUN_OUTCOMES: readonly RunOutcome[] = [
   "succeeded",
   "failed",
+  "finished",
   "open",
 ];
 

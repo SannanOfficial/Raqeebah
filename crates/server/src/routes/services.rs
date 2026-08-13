@@ -1,6 +1,6 @@
 use crate::ServerState;
 use crate::audit::{self, AuditAction, AuditEntry};
-use crate::auth::Authenticated;
+use crate::auth::{Authenticated, AuthenticatedService};
 use crate::error::{ApiError, ApiResult};
 use crate::keys;
 use crate::live::{Notice, NoticeBody};
@@ -120,6 +120,53 @@ pub async fn register(
         project_id,
         api_key,
         warning: "This key is shown once and cannot be recovered. Store it now.",
+    }))
+}
+
+/// An object, and nothing in it. The signature covers the body, so there must
+/// be a body to cover; `{}` is the smallest one that parses.
+#[derive(Deserialize)]
+pub struct WhoamiRequest {}
+
+#[derive(Serialize)]
+pub struct WhoamiResponse {
+    pub service_id: Uuid,
+    pub project_id: Uuid,
+    pub project_name: String,
+    pub process_name: String,
+}
+
+/// What the server calls this credential.
+///
+/// Events carry no project or process name — a service is identified by the
+/// `x-service-id` header alone. Those names exist only in the sender's own
+/// configuration, so a typo at setup time is invisible for the lifetime of the
+/// service: every event lands on the right chain, filed under a name nobody
+/// can look up. This is the one call that lets a sender check its labels
+/// against the server's before it commits them to a config file.
+///
+/// Read-only. No audit entry, nothing appended to any chain — a credential
+/// check is not an administrative act. A revoked key never reaches this
+/// handler; the extractor rejects it with `service_revoked` first, which is
+/// the more useful answer anyway.
+pub async fn whoami(
+    State(state): State<ServerState>,
+    auth: AuthenticatedService<WhoamiRequest>,
+) -> ApiResult<Json<WhoamiResponse>> {
+    let (project_name, process_name): (String, String) = sqlx::query_as(
+        "SELECT p.name, s.process_name \
+           FROM services s JOIN projects p ON p.id = s.project_id \
+          WHERE s.id = $1",
+    )
+    .bind(auth.service_id)
+    .fetch_one(&state.db)
+    .await?;
+
+    Ok(Json(WhoamiResponse {
+        service_id: auth.service_id,
+        project_id: auth.project_id,
+        project_name,
+        process_name,
     }))
 }
 

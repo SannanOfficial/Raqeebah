@@ -57,8 +57,12 @@ CREATE TABLE events (
     service_id       UUID NOT NULL REFERENCES services(id) ON DELETE RESTRICT,
     run_id           TEXT NOT NULL,
     sequence_number  BIGINT NOT NULL,
+    -- `finished` is the honest reading of a non-zero exit: the process ended,
+    -- and nothing here knows whether that was a failure. grep exits 1 when it
+    -- matches nothing; diff exits 1 when files differ. A wrapper that called
+    -- either a failure would be lying.
     status           TEXT NOT NULL
-                     CHECK (status IN ('init', 'success', 'failure', 'log')),
+                     CHECK (status IN ('init', 'success', 'failure', 'finished', 'log')),
     message          TEXT,
     content_salt     BYTEA,
     content_hash     TEXT NOT NULL,

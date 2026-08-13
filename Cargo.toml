@@ -7,3 +7,18 @@ default-members = ["crates/server"]
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
+
+# The CLI is dropped onto every host that runs a wrapped job, so its size is
+# worth optimising for. A profile of its own rather than tuning `release`,
+# because profiles are workspace-wide and the server should keep being built
+# for speed.
+#
+# `panic` stays "unwind" deliberately. Aborting would let a panic in an output
+# reader or the sender thread kill the user's wrapped process — a monitoring
+# bug taking down the work it was only supposed to watch.
+[profile.release-cli]
+inherits = "release"
+opt-level = "z"
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

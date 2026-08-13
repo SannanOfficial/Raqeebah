@@ -47,7 +47,7 @@ pub struct BatchResponse {
     pub duplicates: usize,
 }
 
-const VALID_STATUSES: [&str; 4] = ["init", "success", "failure", "log"];
+const VALID_STATUSES: [&str; 5] = ["init", "success", "failure", "finished", "log"];
 
 fn validate(event: &EventRequest) -> ApiResult<()> {
     if !VALID_STATUSES.contains(&event.status.as_str()) {

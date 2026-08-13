@@ -63,6 +63,8 @@ export function RegisterServiceDialog({
         {state.apiKey ? (
           <KeyReveal
             apiKey={state.apiKey}
+            serviceId={state.serviceId ?? ""}
+            projectName={state.projectName ?? projectName}
             processName={state.processName ?? "the service"}
             onDone={() => {
               setOpen(false);
@@ -131,6 +133,19 @@ export function RegisterServiceDialog({
 }
 
 /**
+ * Quotes a name for the shell.
+ *
+ * Project and process names are free text, so a space or an apostrophe in one
+ * would silently split the command into the wrong arguments. Mirrors
+ * `shell_quote` in `crates/cli/src/init.rs`, which formats the same command
+ * when it has to suggest a correction.
+ */
+function quote(name: string): string {
+  if (name.length > 0 && /^[A-Za-z0-9._-]+$/.test(name)) return name;
+  return `'${name.replaceAll("'", `'\\''`)}'`;
+}
+
+/**
  * The one moment the API key is visible.
  *
  * The server stores only a hash, so there is no "show it again" — losing it
@@ -140,24 +155,30 @@ export function RegisterServiceDialog({
  */
 function KeyReveal({
   apiKey,
+  serviceId,
+  projectName,
   processName,
   onDone,
 }: {
   apiKey: string;
+  serviceId: string;
+  projectName: string;
   processName: string;
   onDone: () => void;
 }) {
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<"key" | "command" | null>(null);
   const [acknowledged, setAcknowledged] = useState(false);
 
-  async function copy() {
+  async function copy(what: "key" | "command", text: string) {
     try {
-      await navigator.clipboard.writeText(apiKey);
-      setCopied(true);
+      await navigator.clipboard.writeText(text);
+      setCopied(what);
     } catch {
-      // Clipboard refused; the key is selectable on screen.
+      // Clipboard refused; both values are selectable on screen.
     }
   }
+
+  const command = `raqeebah init service ${quote(projectName)} ${quote(processName)} --service-id ${serviceId}`;
 
   return (
     <>
@@ -182,16 +203,47 @@ function KeyReveal({
           </code>
           <button
             type="button"
-            onClick={copy}
+            onClick={() => copy("key", apiKey)}
             className="flex shrink-0 items-center gap-1.5 self-stretch border-l border-flood bg-flood px-3 text-xs text-on-flood transition-opacity hover:opacity-90"
           >
-            {copied ? (
+            {copied === "key" ? (
               <CheckIcon className="size-3.5" aria-hidden />
             ) : (
               <CopyIcon className="size-3.5" aria-hidden />
             )}
-            {copied ? "Copied" : "Copy"}
+            {copied === "key" ? "Copied" : "Copy"}
           </button>
+        </div>
+
+        {/* The names are how the CLI finds this service, and they are not sent
+            with events — so a mistyped one is only discovered much later, if at
+            all. Offering the command rather than the names removes the
+            transcription. It holds no secret, so it copies freely. */}
+        <div className="mt-4 min-w-0">
+          <p className="rq-label text-[0.625rem] text-muted-foreground">
+            Then, on the machine that runs {processName}
+          </p>
+          <div className="mt-1.5 flex items-stretch border border-rule">
+            <code className="rq-data min-w-0 flex-1 p-2.5 text-xs break-all">
+              {command}
+            </code>
+            <button
+              type="button"
+              onClick={() => copy("command", command)}
+              className="flex shrink-0 items-center gap-1.5 self-stretch border-l border-rule bg-surface px-3 text-xs transition-colors hover:bg-paper"
+            >
+              {copied === "command" ? (
+                <CheckIcon className="size-3.5" aria-hidden />
+              ) : (
+                <CopyIcon className="size-3.5" aria-hidden />
+              )}
+              {copied === "command" ? "Copied" : "Copy"}
+            </button>
+          </div>
+          <p className="mt-1.5 text-xs text-muted-foreground">
+            It will prompt for the key above, so the key never enters your shell
+            history.
+          </p>
         </div>
 
         <label className="mt-4 flex cursor-pointer items-start gap-2.5 text-sm">

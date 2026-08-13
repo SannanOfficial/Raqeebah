@@ -37,6 +37,7 @@ pub fn app(state: ServerState) -> Router {
         .route("/live", get(routes::stream::live))
         .route("/audit", get(routes::audit::list))
         .route("/services/register", post(routes::services::register))
+        .route("/services/whoami", post(routes::services::whoami))
         .route(
             "/services/{service_id}/revoke",
             post(routes::services::revoke),

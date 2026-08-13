@@ -192,10 +192,14 @@ export function parseEventFilters(params: RawParams): EventFilters {
  * "Open" is spelled out. It does not mean running — a run with no terminal
  * event may be in progress, abandoned, or a process that never terminates by
  * design, and the data cannot tell them apart.
+ *
+ * "Ended" is the one next to it: a terminal event arrived and declined to
+ * judge the run.
  */
 export const OUTCOME_FILTER_LABEL: Record<RunOutcome, string> = {
     succeeded: "Succeeded",
     failed: "Failed",
+    finished: "Ended",
     open: "No terminal event",
 };
 

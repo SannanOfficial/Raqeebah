@@ -156,6 +156,9 @@ export const STATUS_VARIANT: Record<
   log: "neutral",
   success: "success",
   failure: "danger",
+  // Neutral is the only honest variant. `finished` asserts nothing about how
+  // the run went, so it must not borrow success's green or danger's red.
+  finished: "neutral",
 };
 
 export const OUTCOME_VARIANT: Record<
@@ -164,13 +167,21 @@ export const OUTCOME_VARIANT: Record<
 > = {
   succeeded: "success",
   failed: "danger",
+  finished: "neutral",
   open: "neutral",
 };
 
-/** `open` is not a synonym for running — the data cannot tell us which. */
+/**
+ * `open` is not a synonym for running — the data cannot tell us which.
+ *
+ * `finished` says two things at once, and both matter: the run ended, and
+ * nothing asserted whether it ended well. Reading it as either outcome would
+ * put a claim in the reader's head that no event supports.
+ */
 export const OUTCOME_LABEL: Record<RunOutcome, string> = {
   succeeded: "succeeded",
   failed: "failed",
+  finished: "ended, outcome unknown",
   open: "no terminal event",
 };
 

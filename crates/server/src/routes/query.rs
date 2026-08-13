@@ -17,8 +17,22 @@ const DEFAULT_LIMIT: i64 = 100;
 const DEFAULT_LOOKBACK_DAYS: i64 = 30;
 const MIN_SEARCH_LENGTH: usize = 3;
 
-const VALID_STATUSES: [&str; 4] = ["init", "success", "failure", "log"];
-const VALID_OUTCOMES: [&str; 3] = ["succeeded", "failed", "open"];
+const VALID_STATUSES: [&str; 5] = ["init", "success", "failure", "finished", "log"];
+const VALID_OUTCOMES: [&str; 4] = ["succeeded", "failed", "finished", "open"];
+
+/// How a run's outcome is derived from the statuses it contains.
+///
+/// One definition, used by both the projection and the `HAVING` filters. They
+/// were written out separately once; if the two ever diverged, `?outcome=failed`
+/// would filter by one rule and display another, and nothing would say so.
+///
+/// `finished` outranks `success` deliberately. The only run carrying both is one
+/// where an SDK asserted success and the process then exited non-zero — a
+/// contradiction, and a contradiction must not resolve to the reassuring answer.
+const OUTCOME_CASE: &str = "CASE WHEN bool_or(e.status = 'failure')  THEN 'failed' \
+                                 WHEN bool_or(e.status = 'finished') THEN 'finished' \
+                                 WHEN bool_or(e.status = 'success')  THEN 'succeeded' \
+                                 ELSE 'open' END";
 
 #[derive(Deserialize, Default, Clone, Copy, PartialEq)]
 #[serde(rename_all = "snake_case")]
@@ -420,17 +434,15 @@ pub async fn list_runs(
         .from
         .unwrap_or_else(|| Utc::now() - TimeDelta::days(DEFAULT_LOOKBACK_DAYS));
 
-    let mut qb = QueryBuilder::new(
+    let mut qb = QueryBuilder::new(format!(
         "SELECT e.run_id, \
                 e.service_id, \
-                CASE WHEN bool_or(e.status = 'failure') THEN 'failed' \
-                     WHEN bool_or(e.status = 'success') THEN 'succeeded' \
-                     ELSE 'open' END AS outcome, \
+                {OUTCOME_CASE} AS outcome, \
                 count(*) AS event_count, \
                 count(*) FILTER (WHERE e.status = 'log') AS log_count, \
                 min(e.timestamp) FILTER (WHERE e.status = 'init') AS started_at, \
-                min(e.",
-    );
+                min(e."
+    ));
     qb.push(time_col);
     qb.push(") AS first_event_at, max(e.");
     qb.push(time_col);
@@ -497,10 +509,6 @@ pub async fn list_runs(
     qb.push(" GROUP BY e.run_id, e.service_id");
 
     let mut has_having = false;
-
-    const OUTCOME_CASE: &str = "CASE WHEN bool_or(e.status = 'failure') THEN 'failed' \
-                                      WHEN bool_or(e.status = 'success') THEN 'succeeded' \
-                                      ELSE 'open' END";
 
     if let Some(values) = clean(&params.outcome) {
         qb.push(format!(" HAVING {OUTCOME_CASE} = ANY("));
@@ -587,4 +595,44 @@ pub async fn list_runs(
     };
 
     Ok(Json(RunPage { runs, next_cursor }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The `HAVING` clauses compare `OUTCOME_CASE` against values the caller
+    /// supplied, validated by `VALID_OUTCOMES`. If the two ever disagree, a
+    /// filter for an outcome the CASE cannot produce silently returns nothing
+    /// instead of erroring — so the two lists must stay in step.
+    #[test]
+    fn every_valid_outcome_is_reachable_from_the_case() {
+        for outcome in VALID_OUTCOMES {
+            assert!(
+                OUTCOME_CASE.contains(&format!("'{outcome}'")),
+                "outcome '{outcome}' is accepted as a filter but the CASE never produces it"
+            );
+        }
+    }
+
+    /// `finished` must be tested before `success`: a run carrying both is a
+    /// contradiction, and it must not resolve to the reassuring answer.
+    #[test]
+    fn finished_outranks_success() {
+        let finished = OUTCOME_CASE.find("'finished'").expect("finished arm");
+        let succeeded = OUTCOME_CASE.find("'succeeded'").expect("succeeded arm");
+        assert!(finished < succeeded);
+    }
+
+    /// A status the ingest route accepts but the outcome CASE ignores is not a
+    /// bug — `log` and `init` are deliberately not terminal. This pins the
+    /// three that are, so adding a fourth terminal status forces a decision
+    /// here rather than silently reading as `open`.
+    #[test]
+    fn terminal_statuses_are_accounted_for() {
+        for status in ["failure", "finished", "success"] {
+            assert!(VALID_STATUSES.contains(&status));
+            assert!(OUTCOME_CASE.contains(&format!("e.status = '{status}'")));
+        }
+    }
 }

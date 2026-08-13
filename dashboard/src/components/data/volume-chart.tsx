@@ -11,7 +11,7 @@ import { Timestamp } from "@/components/data/timestamp";
  *
  * An *emphasis* chart, not a categorical one: total volume is context and
  * failures are the point, so it is one hue plus a de-emphasis grey rather than
- * a stack of four status colours.
+ * a stack of five status colours.
  *
  * That choice is forced, not stylistic. Stacking by status would put the
  * success green and the failure red adjacent, and those separate by only
