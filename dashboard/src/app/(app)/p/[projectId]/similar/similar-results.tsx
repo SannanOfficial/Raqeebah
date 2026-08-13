@@ -2,28 +2,35 @@ import Link from "next/link";
 import type { Route } from "next";
 
 import { Badge } from "@/components/ui/badge";
-import { Copyable } from "@/components/data/copyable";
 import { EmptyState } from "@/components/data/empty-state";
-import { Timestamp } from "@/components/data/timestamp";
-import { STATUS_VARIANT, firstLine, formatCount, shortId } from "@/lib/format";
+import { EventMessage } from "@/components/data/event-detail";
+import { STATUS_VARIANT, formatCount } from "@/lib/format";
 import type { EventRecord, ServiceRecord, SimilarResponse } from "@/lib/api/types";
+import { SimilarRow } from "./similar-row";
 
 /**
  * A ranked list, presented as one.
  *
  * Deliberately not the events table: that is time-ordered and cursor-paged, and
  * reusing it would put a Time column above rows sorted by something else.
+ *
+ * Stays a Server Component. Only the rows are interactive, so only they cross
+ * the boundary — the coverage line below is the one thing on this page that
+ * tells a reader whether an empty result is an answer or an artefact, and it
+ * has no business in the bundle.
  */
 export function SimilarResults({
   projectId,
   response,
   services,
   seed,
+  canTombstone,
 }: {
   projectId: string;
   response: SimilarResponse;
   services: ServiceRecord[];
   seed: EventRecord | null;
+  canTombstone: boolean;
 }) {
   const names = new Map(services.map((s) => [s.id, s.process_name]));
   const { matches, eligible, embedded, pending, quarantined } = response;
@@ -33,13 +40,23 @@ export function SimilarResults({
     <section className="mt-6">
       {seed ? (
         <div className="border border-flood p-3">
-          <p className="rq-label text-[0.625rem] text-muted-foreground">
-            Comparing against
-          </p>
+          <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+            <p className="rq-label text-[0.625rem] text-muted-foreground">
+              Comparing against
+            </p>
+            {/* The card says what the matches are ranked against; "show me
+                that record in full" is the immediate next question. */}
+            <Link
+              href={`/p/${projectId}/events/${encodeURIComponent(seed.id)}` as Route}
+              className="rq-label text-[0.625rem] underline underline-offset-2"
+            >
+              Full record
+            </Link>
+          </div>
           <div className="mt-1.5 flex flex-wrap items-baseline gap-x-3 gap-y-1">
             <Badge variant={STATUS_VARIANT[seed.status]}>{seed.status}</Badge>
             <span className="rq-data min-w-0 flex-1 text-sm break-words">
-              <EventText event={seed} />
+              <EventMessage event={seed} />
             </span>
           </div>
         </div>
@@ -92,74 +109,17 @@ export function SimilarResults({
       ) : (
         <ol className="mt-3 list-none border-t border-rule p-0">
           {matches.map((match) => (
-            <li
+            <SimilarRow
               key={match.id}
-              className="grid gap-x-4 gap-y-1 border-b border-rule py-3 sm:grid-cols-[7rem_minmax(0,1fr)]"
-            >
-              <div className="rq-data flex flex-col gap-1 text-[0.6875rem] text-muted-foreground">
-                {/*
-                  A cosine distance, shown as the number it is. A filled bar
-                  would read as a confidence, and flood is never a small-text
-                  foreground besides.
-                */}
-                <span title="Cosine distance: 0 is identical">
-                  d {match.distance.toFixed(3)}
-                </span>
-                <Timestamp value={match.timestamp} />
-              </div>
-
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-2">
-                  <Badge variant={STATUS_VARIANT[match.status]}>
-                    {match.status}
-                  </Badge>
-                  <span className="rq-label text-[0.625rem] text-muted-foreground">
-                    {names.get(match.service_id) ?? shortId(match.service_id)}
-                  </span>
-                  <Link
-                    href={
-                      `/p/${projectId}/events?run=${encodeURIComponent(match.run_id)}` as Route
-                    }
-                    className="rq-label text-[0.625rem] underline underline-offset-2"
-                  >
-                    run {shortId(match.run_id)}
-                  </Link>
-                  <Copyable value={match.id} label={shortId(match.id)} />
-                </div>
-
-                <p className="rq-data mt-1 text-sm break-words">
-                  <EventText event={match} />
-                </p>
-              </div>
-            </li>
+              match={match}
+              projectId={projectId}
+              // Resolved here rather than handing the Map across the boundary.
+              serviceName={names.get(match.service_id)}
+              canTombstone={canTombstone}
+            />
           ))}
         </ol>
       )}
     </section>
   );
-}
-
-/**
- * A null message means two different things and they must not be drawn alike:
- * a lifecycle event legitimately carries none, a tombstoned one had its content
- * destroyed. Mirrors `EventSummary` on the events table.
- *
- * A redacted event should never actually appear here — its embedding is deleted
- * with its message — but the branch stays, because drawing it as "no message"
- * if it ever did would be the more damaging failure.
- */
-function EventText({ event }: { event: EventRecord }) {
-  if (event.tombstoned) {
-    return (
-      <span className="text-danger line-through decoration-danger">
-        content redacted
-      </span>
-    );
-  }
-
-  if (event.message === null) {
-    return <span className="text-muted-foreground italic">no message</span>;
-  }
-
-  return <>{firstLine(event.message)}</>;
 }

@@ -13,6 +13,8 @@ import type {
   EventPage,
   Identity,
   LoginResponse,
+  MatchMode,
+  SearchField,
   ProjectRecord,
   RegisterServiceResponse,
   RevokeServiceResponse,
@@ -150,6 +152,16 @@ export type EventQuery = {
   metadata?: string;
   search?: string;
   contains?: string;
+  /**
+   * Which columns `search` is matched against.
+   *
+   * Empty selects the original behaviour, where `search`, `contains` and
+   * `metadata` are three independent filters against fixed columns, ANDed
+   * together. Non-empty selects the field-scoped path, where `search` is one
+   * term ORed across the named columns.
+   */
+  fields?: readonly SearchField[];
+  mode?: MatchMode;
   from?: string;
   to?: string;
   time_source?: string;
@@ -328,27 +340,34 @@ export function findSimilar(query: {
 }
 
 /**
- * One event, for showing what a similarity search is comparing against.
+ * One event by id.
  *
- * Goes through the project-scoped list rather than an id lookup, so a reader
- * cannot probe for events outside their projects.
+ * The project is named rather than derived, and the server enforces it: an
+ * event belonging to a project the reader cannot see answers exactly as one
+ * that does not exist. Deriving the project would turn the endpoint into an
+ * oracle for resolving arbitrary ids.
+ *
+ * Unlike the list, this applies no time window — a permalink has to resolve for
+ * however old the event is.
  */
-export async function tryGetEvent(
+export function getEvent(
+  projectId: string,
+  eventId: string,
+): Promise<EventRecord> {
+  return apiRequire<EventRecord>(`/events/${encodeURIComponent(eventId)}`, {
+    query: { project_id: projectId },
+  });
+}
+
+/**
+ * The same lookup, for callers that must survive a miss — the similarity page
+ * renders its results whether or not the seed is still there.
+ */
+export function tryGetEvent(
   projectId: string,
   eventId: string,
 ): Promise<ApiResult<EventRecord>> {
-  const page = await tryListEvents({ project_id: projectId, limit: 500 });
-  if (!page.ok) return page;
-
-  const found = page.data.events.find((e) => e.id === eventId);
-  if (!found) {
-    return {
-      ok: false,
-      status: 404,
-      code: "not_found",
-      message: "Event not found.",
-    };
-  }
-
-  return { ok: true, status: 200, data: found };
+  return apiFetch<EventRecord>(`/events/${encodeURIComponent(eventId)}`, {
+    query: { project_id: projectId },
+  });
 }

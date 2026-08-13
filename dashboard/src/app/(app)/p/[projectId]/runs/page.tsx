@@ -92,6 +92,7 @@ export default async function RunsPage({
                 <TableHead className="w-20 text-right">Events</TableHead>
                 <TableHead className="w-24 text-right">Duration</TableHead>
                 <TableHead className="w-44">Last event</TableHead>
+                <TableHead className="w-20" />
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -138,6 +139,20 @@ export default async function RunsPage({
 
                   <TableCell className="text-xs text-muted-foreground">
                     <Timestamp value={run.last_event_at} />
+                  </TableCell>
+
+                  <TableCell>
+                    {/* The run id goes to the terminal, which shows output but
+                        no per-event record. This goes to the table, where a row
+                        expands and each event has a permalink. */}
+                    <Link
+                      href={
+                        `/p/${projectId}/events?run=${encodeURIComponent(run.run_id)}` as Route
+                      }
+                      className="rq-label text-[0.625rem] whitespace-nowrap underline decoration-rule underline-offset-4 hover:decoration-flood"
+                    >
+                      events
+                    </Link>
                   </TableCell>
                 </TableRow>
               ))}

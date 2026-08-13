@@ -16,6 +16,10 @@ import {
 
 export const metadata: Metadata = { title: "Events" };
 
+/** Both the hyphenated and the bare 32-hex form, as `Uuid::parse_str` accepts. */
+const UUID =
+  /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{32})$/i;
+
 export default async function EventsPage({
   params,
   searchParams,
@@ -25,9 +29,22 @@ export default async function EventsPage({
 
   // A search shorter than the server's minimum is rejected outright, so it is
   // dropped here and reported in the bar instead of throwing.
-  const tooShort =
-    (filters.search && filters.search.length < MIN_SEARCH_LENGTH) ||
-    (filters.contains && filters.contains.length < MIN_SEARCH_LENGTH);
+  const tooShort = Boolean(
+    filters.search && filters.search.length < MIN_SEARCH_LENGTH,
+  );
+
+  const search = tooShort ? undefined : filters.search;
+
+  // The server skips a field that cannot match the term rather than failing the
+  // whole request, which is right but silent. An id that is not a UUID is the
+  // case a reader will actually hit, so it is named here.
+  const notes =
+    search &&
+    filters.fields.includes("id") &&
+    filters.mode === "words" &&
+    !UUID.test(search)
+      ? ["Event ID was not searched — that is not a full event id."]
+      : [];
 
   const [services, page, user, capabilities] = await Promise.all([
     listServices(projectId),
@@ -36,9 +53,9 @@ export default async function EventsPage({
       ...encodeSetFilter("service_id", filters.service),
       ...encodeSetFilter("status", filters.status),
       run_id: filters.run_id,
-      search: tooShort ? undefined : filters.search,
-      contains: tooShort ? undefined : filters.contains,
-      metadata: filters.metadata,
+      search,
+      fields: search ? filters.fields : undefined,
+      mode: search ? filters.mode : undefined,
       from: rangeToFrom(filters.range),
       time_source: filters.time_source,
       limit: filters.limit,
@@ -50,6 +67,7 @@ export default async function EventsPage({
   // The row action is hidden rather than shown-and-broken when the server
   // cannot search by meaning.
   const similarity = capabilities.ok && capabilities.data.vector;
+  const trigram = capabilities.ok && capabilities.data.trigram;
 
   return (
     <main className="flex-1 px-4 py-5">
@@ -66,7 +84,9 @@ export default async function EventsPage({
       <EventFiltersBar
         services={services}
         filters={filters}
-        tooShort={Boolean(tooShort)}
+        tooShort={tooShort}
+        trigram={trigram}
+        notes={notes}
       />
 
       {page.ok ? (
@@ -80,9 +100,9 @@ export default async function EventsPage({
             ...encodeSetFilter("service", filters.service),
             ...encodeSetFilter("status", filters.status),
             run: filters.run_id,
-            q: tooShort ? undefined : filters.search,
-            contains: tooShort ? undefined : filters.contains,
-            metadata: filters.metadata,
+            q: search,
+            fields: search ? filters.fields : undefined,
+            mode: search ? filters.mode : undefined,
             range: filters.range,
             time: filters.time_source,
             limit: String(filters.limit),

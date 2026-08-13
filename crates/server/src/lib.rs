@@ -68,6 +68,7 @@ pub fn app(state: ServerState) -> Router {
             "/events/{event_id}/tombstone",
             post(routes::tombstone::tombstone_event),
         )
+        .route("/events/{event_id}", get(routes::query::get_event))
         .route("/runs", get(routes::query::list_runs))
         .route("/verify/audit", get(routes::verify::verify_audit))
         .route("/verify/{service_id}", get(routes::verify::verify_service))

@@ -9,6 +9,7 @@ import {
   tryGetEvent,
 } from "@/lib/api/resources";
 import { one } from "@/lib/query/filters";
+import { currentUser, can } from "@/lib/session";
 import { SimilarSearch } from "./similar-search";
 import { SimilarResults } from "./similar-results";
 import { SimilarityNote } from "./similarity-note";
@@ -25,9 +26,10 @@ export default async function SimilarPage({
   const like = one(query.like);
   const text = one(query.text);
 
-  const [capabilities, services] = await Promise.all([
+  const [capabilities, services, user] = await Promise.all([
     getCapabilities(),
     listServices(projectId),
+    currentUser(),
   ]);
 
   // The route is reachable by a pasted link even when the tab is hidden, so it
@@ -91,6 +93,7 @@ export default async function SimilarPage({
           response={results.data}
           services={services}
           seed={seed?.ok ? seed.data : null}
+          canTombstone={can.tombstoneEvent(user.role)}
         />
       ) : null}
 

@@ -148,3 +148,84 @@ async fn a_project_you_cannot_see_is_indistinguishable_from_one_that_does_not_ex
 
     server.finish().await;
 }
+
+/// `GET /events/{id}` takes the project as a parameter rather than deriving it
+/// from the event, so that a real id belonging to someone else answers exactly
+/// as an imaginary one does.
+///
+/// Deriving the project would turn the endpoint into an oracle: any authenticated
+/// user could resolve an arbitrary event id to the project holding it, one
+/// request at a time.
+#[tokio::test]
+async fn an_event_from_another_project_is_not_found_by_id() {
+    let Some(server) = TestServer::start().await else {
+        return;
+    };
+    let creds = server.seed_service("acme", "billing").await;
+    let other = server.seed_service("globex", "billing").await;
+
+    let run = run_id();
+    let written = server
+        .post_signed(
+            "/events/batch",
+            &creds,
+            &batch(vec![json!({
+                "idempotency_key": "one",
+                "run_id": run,
+                "status": "log",
+                "message": "a line",
+                "metadata": {},
+                "timestamp": chrono::Utc::now().to_rfc3339(),
+            })]),
+        )
+        .await;
+    assert_eq!(written.status, 200, "{}", written.body);
+
+    let cookie = server
+        .seed_session("admin@example.com", server::users::Role::Admin)
+        .await;
+
+    let page = server
+        .get_as(&format!("/events?project_id={}", creds.project_id), &cookie)
+        .await
+        .json();
+    let id = page["events"][0]["id"].as_str().unwrap().to_string();
+
+    // The right id, named against the wrong project.
+    let misattributed = server
+        .get_as(
+            &format!("/events/{}?project_id={}", id, other.project_id),
+            &cookie,
+        )
+        .await;
+    // An id that does not exist at all.
+    let imaginary = server
+        .get_as(
+            &format!(
+                "/events/{}?project_id={}",
+                uuid::Uuid::new_v4(),
+                other.project_id
+            ),
+            &cookie,
+        )
+        .await;
+
+    assert_eq!(misattributed.status, 404, "{}", misattributed.body);
+    assert_eq!(imaginary.status, 404, "{}", imaginary.body);
+    assert_eq!(
+        misattributed.error_code(),
+        imaginary.error_code(),
+        "the two answers must be indistinguishable"
+    );
+
+    // And it is found when the project is named correctly.
+    let correct = server
+        .get_as(
+            &format!("/events/{}?project_id={}", id, creds.project_id),
+            &cookie,
+        )
+        .await;
+    assert_eq!(correct.status, 200, "{}", correct.body);
+
+    server.finish().await;
+}

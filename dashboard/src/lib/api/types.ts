@@ -35,6 +35,30 @@ export const EVENT_STATUSES: readonly EventStatus[] = [
 ];
 
 /**
+ * Which column a search term is matched against.
+ *
+ * Selected fields are ORed, so one term can find an event by its message or by
+ * its id without the reader having to know which they are holding.
+ */
+export type SearchField = "message" | "metadata" | "run_id" | "id";
+
+export const SEARCH_FIELDS: readonly SearchField[] = [
+  "message",
+  "metadata",
+  "run_id",
+  "id",
+];
+
+/**
+ * How a term is matched.
+ *
+ * Only `message` has a tsvector behind it, so this means something different
+ * per field: whole-word-or-prefix on the message, exact-vs-contains on a run
+ * id, exact-vs-prefix on an event id, and nothing at all on metadata.
+ */
+export type MatchMode = "words" | "substring";
+
+/**
  * `open` means no terminal event has arrived. That may mean still running,
  * abandoned, or a long-lived process that never terminates — the data cannot
  * distinguish them, so neither should the UI.

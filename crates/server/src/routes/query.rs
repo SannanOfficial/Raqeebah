@@ -4,12 +4,12 @@ use crate::error::{ApiError, ApiResult};
 use crate::routes::filters::{clean, push_text_filter, push_uuid_filter, validate_all};
 use crate::users::{Action, User, require};
 use axum::Json;
-use axum::extract::State;
+use axum::extract::{Path, State};
 use axum_extra::extract::Query;
 use chrono::{DateTime, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sqlx::QueryBuilder;
+use sqlx::{AssertSqlSafe, Postgres, QueryBuilder};
 use uuid::Uuid;
 
 const MAX_LIMIT: i64 = 500;
@@ -49,6 +49,33 @@ impl TimeSource {
             TimeSource::Received => "created_at",
         }
     }
+}
+
+/// How a search term is matched.
+///
+/// Only `message` has a tsvector behind it, so this distinction means something
+/// different for each field: whole-word-or-prefix on the message, exact-vs-contains
+/// on a run id, exact-vs-prefix on an event id, and nothing at all on metadata.
+#[derive(Deserialize, Default, Clone, Copy, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum MatchMode {
+    #[default]
+    Words,
+    Substring,
+}
+
+/// A column a search term may be matched against.
+///
+/// An enum rather than a validated string so that adding a variant without
+/// giving it a predicate is a compile error rather than a silently ignored
+/// filter.
+#[derive(Deserialize, Clone, Copy, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum SearchField {
+    Message,
+    Metadata,
+    RunId,
+    Id,
 }
 
 fn encode_cursor(ts: DateTime<Utc>, id: Uuid) -> String {
@@ -142,6 +169,147 @@ fn build_like_pattern(raw: &str) -> String {
     )
 }
 
+/// An anchored `LIKE` pattern, for matching the start of a value rather than
+/// anywhere inside it.
+///
+/// Used for event ids. Every id in the dashboard is displayed truncated, so a
+/// reader pasting what they can see is pasting a prefix — and an anchored
+/// pattern is the only form a `text_pattern_ops` index could ever serve, which
+/// an unanchored one would foreclose permanently.
+fn build_prefix_pattern(raw: &str) -> String {
+    format!(
+        "{}%",
+        raw.replace('\\', "\\\\")
+            .replace('%', "\\%")
+            .replace('_', "\\_")
+    )
+}
+
+/// Begins the OR group on first use, and separates its terms thereafter.
+fn open_or(qb: &mut QueryBuilder<Postgres>, wrote: &mut bool) {
+    if *wrote {
+        qb.push(" OR ");
+    } else {
+        qb.push(" AND (");
+        *wrote = true;
+    }
+}
+
+/// Matches one term against several columns at once, as a parenthesised OR group.
+///
+/// The outer parentheses are the tenant boundary, not punctuation. `WHERE
+/// s.project_id = $1 AND a OR b` binds as `(… AND a) OR b`, and the project
+/// scope evaporates — every row in the database matching `b` comes back. This
+/// is the only function in the crate permitted to emit `OR`, and
+/// `the_or_group_cannot_escape_the_project_scope` in `tests/search.rs` exists
+/// for nothing else.
+///
+/// A field that cannot accept this particular input contributes no predicate
+/// rather than failing the request: searching "payment timeout" across message
+/// and event id should find the message matches, not refuse because the term is
+/// not a UUID. If no field can accept it the request is refused outright —
+/// emitting an empty group would be a syntax error, and emitting `false` would
+/// return zero rows indistinguishably from a genuine miss.
+fn push_search_group(
+    qb: &mut QueryBuilder<Postgres>,
+    raw: &str,
+    fields: &[SearchField],
+    mode: MatchMode,
+    trigram: bool,
+) -> ApiResult<()> {
+    // Only the message has a trigram index behind its ILIKE. The other fields
+    // are unindexed either way, so gating the whole mode would turn away
+    // queries this server can perfectly well answer.
+    if mode == MatchMode::Substring && fields.contains(&SearchField::Message) && !trigram {
+        return Err(ApiError::FeatureUnavailable {
+            feature: "substring search",
+            reason: "pg_trgm is not installed on this database",
+        });
+    }
+
+    let term = raw.trim();
+    let mut wrote = false;
+
+    for (i, field) in fields.iter().enumerate() {
+        // A repeated `?fields=` key would otherwise emit the same predicate twice.
+        if fields[..i].contains(field) {
+            continue;
+        }
+
+        match (field, mode) {
+            (SearchField::Message, MatchMode::Words) => {
+                // Errors only when the term holds no alphanumerics at all, which
+                // is a term this field cannot match rather than a bad request.
+                if let Ok(tsquery) = build_tsquery(term) {
+                    open_or(qb, &mut wrote);
+                    qb.push("e.search_vector @@ to_tsquery('english', ");
+                    qb.push_bind(tsquery);
+                    qb.push(")");
+                }
+            }
+            (SearchField::Message, MatchMode::Substring) => {
+                open_or(qb, &mut wrote);
+                qb.push("e.message ILIKE ");
+                qb.push_bind(build_like_pattern(term));
+            }
+            // Metadata reads the term rather than a separate control: a JSON
+            // object is a containment filter, indexed by `events_metadata_idx`
+            // and exact, which is what the old `metadata` parameter did. Anything
+            // else falls back to matching the serialised document as text — no
+            // index can serve that, and it matches key names as well as values.
+            (SearchField::Metadata, _) => {
+                open_or(qb, &mut wrote);
+                match serde_json::from_str::<Value>(term) {
+                    Ok(value) if value.is_object() => {
+                        qb.push("e.metadata @> ");
+                        qb.push_bind(value);
+                    }
+                    _ => {
+                        qb.push("e.metadata::text ILIKE ");
+                        qb.push_bind(build_like_pattern(term));
+                    }
+                }
+            }
+            // A run id is an opaque token. "Whole words" of an opaque token is
+            // equality, and that is what `events_run_id_idx` serves.
+            (SearchField::RunId, MatchMode::Words) => {
+                open_or(qb, &mut wrote);
+                qb.push("e.run_id = ");
+                qb.push_bind(term.to_string());
+            }
+            (SearchField::RunId, MatchMode::Substring) => {
+                open_or(qb, &mut wrote);
+                qb.push("e.run_id ILIKE ");
+                qb.push_bind(build_like_pattern(term));
+            }
+            (SearchField::Id, MatchMode::Words) => {
+                // Accepts both the hyphenated and the bare 32-hex form.
+                if let Ok(id) = Uuid::parse_str(term) {
+                    open_or(qb, &mut wrote);
+                    qb.push("e.id = ");
+                    qb.push_bind(id);
+                }
+            }
+            (SearchField::Id, MatchMode::Substring) => {
+                // `id::text` is an expression the primary key cannot serve, so
+                // this scans each partition in the window.
+                open_or(qb, &mut wrote);
+                qb.push("e.id::text LIKE ");
+                qb.push_bind(build_prefix_pattern(term));
+            }
+        }
+    }
+
+    if !wrote {
+        return Err(ApiError::BadRequest(
+            "no selected field can match that term".into(),
+        ));
+    }
+
+    qb.push(")");
+    Ok(())
+}
+
 pub(crate) async fn authorise_project(
     state: &ServerState,
     user: &User,
@@ -180,6 +348,17 @@ pub struct EventQuery {
     pub metadata: Option<String>,
     pub search: Option<String>,
     pub contains: Option<String>,
+    /// Which columns `search` is matched against.
+    ///
+    /// Empty selects the original behaviour, where `search`, `contains` and
+    /// `metadata` are three independent filters against fixed columns, ANDed
+    /// together. Non-empty selects the field-scoped path, where `search` is one
+    /// term ORed across the named columns. Keeping both means no saved URL
+    /// changes meaning.
+    #[serde(default)]
+    pub fields: Vec<SearchField>,
+    #[serde(default)]
+    pub mode: MatchMode,
     pub from: Option<DateTime<Utc>>,
     pub to: Option<DateTime<Utc>>,
     #[serde(default)]
@@ -209,6 +388,62 @@ pub struct EventPage {
     pub next_cursor: Option<String>,
 }
 
+/// The column order every event projection selects, as sqlx hands it back.
+///
+/// Named because two handlers select it and an eleven-field tuple written twice
+/// is a silent mismatch waiting to happen: swap two same-typed columns in one
+/// copy and it still compiles, still runs, and reports the wrong field.
+type EventRow = (
+    Uuid,
+    Uuid,
+    String,
+    i64,
+    String,
+    Option<String>,
+    i32,
+    Value,
+    DateTime<Utc>,
+    DateTime<Utc>,
+    bool,
+);
+
+/// The projection itself, so the column list cannot drift from `EventRow`.
+const EVENT_COLUMNS: &str = "e.id, e.service_id, e.run_id, e.sequence_number, e.status, \
+                             e.message, e.line_count, e.metadata, e.timestamp, e.created_at, \
+                             (e.content_salt IS NULL) AS tombstoned";
+
+impl From<EventRow> for EventRecord {
+    fn from(row: EventRow) -> Self {
+        let (
+            id,
+            service_id,
+            run_id,
+            sequence_number,
+            status,
+            message,
+            line_count,
+            metadata,
+            timestamp,
+            created_at,
+            tombstoned,
+        ) = row;
+
+        EventRecord {
+            id,
+            service_id,
+            run_id,
+            sequence_number,
+            status,
+            message,
+            line_count,
+            metadata,
+            timestamp,
+            created_at,
+            tombstoned,
+        }
+    }
+}
+
 pub async fn list_events(
     State(state): State<ServerState>,
     Authenticated(user): Authenticated,
@@ -226,14 +461,12 @@ pub async fn list_events(
         .from
         .unwrap_or_else(|| Utc::now() - TimeDelta::days(DEFAULT_LOOKBACK_DAYS));
 
-    let mut qb = QueryBuilder::new(
-        "SELECT e.id, e.service_id, e.run_id, e.sequence_number, e.status, \
-                e.message, e.line_count, e.metadata, e.timestamp, e.created_at, \
-                (e.content_salt IS NULL) AS tombstoned \
+    let mut qb = QueryBuilder::new(format!(
+        "SELECT {EVENT_COLUMNS} \
            FROM events e \
            JOIN services s ON s.id = e.service_id \
-          WHERE s.project_id = ",
-    );
+          WHERE s.project_id = "
+    ));
     qb.push_bind(params.project_id);
 
     qb.push(format!(" AND e.{time_col} >= "));
@@ -262,41 +495,66 @@ pub async fn list_events(
         qb.push_bind(run_id);
     }
 
-    if let Some(raw) = &params.metadata {
-        let filter = parse_metadata_filter(raw)?;
-        qb.push(" AND e.metadata @> ");
-        qb.push_bind(filter);
-    }
+    if params.fields.is_empty() {
+        if let Some(raw) = &params.metadata {
+            let filter = parse_metadata_filter(raw)?;
+            qb.push(" AND e.metadata @> ");
+            qb.push_bind(filter);
+        }
 
-    if let Some(raw) = &params.search {
+        if let Some(raw) = &params.search {
+            if raw.trim().len() < MIN_SEARCH_LENGTH {
+                return Err(ApiError::BadRequest(format!(
+                    "search must be at least {MIN_SEARCH_LENGTH} characters"
+                )));
+            }
+
+            let tsquery = build_tsquery(raw)?;
+            qb.push(" AND e.search_vector @@ to_tsquery('english', ");
+            qb.push_bind(tsquery);
+            qb.push(")");
+        }
+
+        if let Some(raw) = &params.contains {
+            if !state.capabilities.trigram {
+                return Err(ApiError::FeatureUnavailable {
+                    feature: "substring search",
+                    reason: "pg_trgm is not installed on this database",
+                });
+            }
+
+            if raw.trim().len() < MIN_SEARCH_LENGTH {
+                return Err(ApiError::BadRequest(format!(
+                    "contains must be at least {MIN_SEARCH_LENGTH} characters"
+                )));
+            }
+
+            qb.push(" AND e.message ILIKE ");
+            qb.push_bind(build_like_pattern(raw));
+        }
+    } else {
+        let raw = params.search.as_deref().ok_or_else(|| {
+            ApiError::BadRequest("search is required when fields are given".into())
+        })?;
+
+        // The minimum applies to an id search too, and deliberately. An exact id
+        // can never trip it — a UUID is 32 or 36 characters — so exempting it
+        // would be dead code; and a one- or two-character id prefix is exactly
+        // the query worth refusing, being near-zero selectivity over an
+        // unindexed expression across every partition.
         if raw.trim().len() < MIN_SEARCH_LENGTH {
             return Err(ApiError::BadRequest(format!(
                 "search must be at least {MIN_SEARCH_LENGTH} characters"
             )));
         }
 
-        let tsquery = build_tsquery(raw)?;
-        qb.push(" AND e.search_vector @@ to_tsquery('english', ");
-        qb.push_bind(tsquery);
-        qb.push(")");
-    }
-
-    if let Some(raw) = &params.contains {
-        if !state.capabilities.trigram {
-            return Err(ApiError::FeatureUnavailable {
-                feature: "substring search",
-                reason: "pg_trgm is not installed on this database",
-            });
-        }
-
-        if raw.trim().len() < MIN_SEARCH_LENGTH {
-            return Err(ApiError::BadRequest(format!(
-                "contains must be at least {MIN_SEARCH_LENGTH} characters"
-            )));
-        }
-
-        qb.push(" AND e.message ILIKE ");
-        qb.push_bind(build_like_pattern(raw));
+        push_search_group(
+            &mut qb,
+            raw,
+            &params.fields,
+            params.mode,
+            state.capabilities.trigram,
+        )?;
     }
 
     if let Some(cursor) = &params.cursor {
@@ -311,52 +569,14 @@ pub async fn list_events(
     qb.push(format!(" ORDER BY e.{time_col} DESC, e.id DESC LIMIT "));
     qb.push_bind(limit + 1);
 
-    let rows: Vec<(
-        Uuid,
-        Uuid,
-        String,
-        i64,
-        String,
-        Option<String>,
-        i32,
-        Value,
-        DateTime<Utc>,
-        DateTime<Utc>,
-        bool,
-    )> = qb.build_query_as().fetch_all(&state.db).await?;
+    let rows: Vec<EventRow> = qb.build_query_as().fetch_all(&state.db).await?;
 
     let has_more = rows.len() as i64 > limit;
 
     let events: Vec<EventRecord> = rows
         .into_iter()
         .take(limit as usize)
-        .map(
-            |(
-                id,
-                service_id,
-                run_id,
-                sequence_number,
-                status,
-                message,
-                line_count,
-                metadata,
-                timestamp,
-                created_at,
-                tombstoned,
-            )| EventRecord {
-                id,
-                service_id,
-                run_id,
-                sequence_number,
-                status,
-                message,
-                line_count,
-                metadata,
-                timestamp,
-                created_at,
-                tombstoned,
-            },
-        )
+        .map(EventRecord::from)
         .collect();
 
     let next_cursor = if has_more {
@@ -375,6 +595,50 @@ pub async fn list_events(
         events,
         next_cursor,
     }))
+}
+
+#[derive(Deserialize)]
+pub struct EventLookup {
+    pub project_id: Uuid,
+}
+
+/// One event by id, for the permalink page.
+///
+/// `project_id` is a required parameter rather than something derived from the
+/// event, and that is the whole security design: deriving it would let any
+/// authenticated user resolve an arbitrary id to the project holding it, which
+/// is the probe `similar::stored_vector` already refuses. Naming the project
+/// makes a foreign id answer exactly as a nonexistent one does.
+///
+/// Unlike `list_events` this applies no default time window. That window is why
+/// looking an event up by id did not work before, and a permalink has to resolve
+/// for precisely the old events someone bothered to bookmark. The cost is no
+/// partition pruning: an index scan per partition, bounded by partition count
+/// rather than by row count.
+pub async fn get_event(
+    State(state): State<ServerState>,
+    Authenticated(user): Authenticated,
+    Path(event_id): Path<Uuid>,
+    Query(params): Query<EventLookup>,
+) -> ApiResult<Json<EventRecord>> {
+    authorise_project(&state, &user, params.project_id).await?;
+
+    // Safe: the only interpolation is `EVENT_COLUMNS`, a constant. Both
+    // caller-supplied values are bound.
+    let row: Option<EventRow> = sqlx::query_as(AssertSqlSafe(format!(
+        "SELECT {EVENT_COLUMNS} \
+           FROM events e \
+           JOIN services s ON s.id = e.service_id \
+          WHERE e.id = $1 AND s.project_id = $2"
+    )))
+    .bind(event_id)
+    .bind(params.project_id)
+    .fetch_optional(&state.db)
+    .await?;
+
+    let row = row.ok_or(ApiError::NotFound("event"))?;
+
+    Ok(Json(EventRecord::from(row)))
 }
 
 #[derive(Deserialize)]
@@ -600,6 +864,22 @@ pub async fn list_runs(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An id prefix pattern is anchored, and the wildcards a caller can type are
+    /// escaped rather than honoured.
+    ///
+    /// Anchoring is the point: an unanchored `%…%` would match an id's middle,
+    /// which nothing in the interface ever shows, and would foreclose a
+    /// `text_pattern_ops` index for good.
+    #[test]
+    fn a_prefix_pattern_is_anchored_and_escapes_wildcards() {
+        assert_eq!(build_prefix_pattern("0f9c"), "0f9c%");
+        assert_eq!(build_prefix_pattern("50%_off"), "50\\%\\_off%");
+        assert_eq!(build_prefix_pattern("back\\slash"), "back\\\\slash%");
+
+        // The unanchored form, for contrast — it wraps rather than anchors.
+        assert_eq!(build_like_pattern("0f9c"), "%0f9c%");
+    }
 
     /// The `HAVING` clauses compare `OUTCOME_CASE` against values the caller
     /// supplied, validated by `VALID_OUTCOMES`. If the two ever disagree, a

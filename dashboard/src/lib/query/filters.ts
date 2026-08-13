@@ -1,7 +1,10 @@
 import {
     EVENT_STATUSES,
     RUN_OUTCOMES,
+    SEARCH_FIELDS,
+    type MatchMode,
     type RunOutcome,
+    type SearchField,
     type TimeSource,
 } from "@/lib/api/types";
 import { DEFAULT_LIMIT, MAX_LIMIT } from "@/lib/constants";
@@ -160,13 +163,16 @@ function validSubset<T extends string>(
     };
 }
 
+export const DEFAULT_SEARCH_FIELDS: SearchField[] = ["message"];
+
 export interface EventFilters {
     service: SetFilter;
     status: SetFilter;
     run_id?: string;
     search?: string;
-    contains?: string;
-    metadata?: string;
+    /** Never empty — an empty field set is not a question the server can answer. */
+    fields: SearchField[];
+    mode: MatchMode;
     range: RangeKey;
     time_source: TimeSource;
     limit: number;
@@ -175,13 +181,36 @@ export interface EventFilters {
 export function parseEventFilters(params: RawParams): EventFilters {
     const range = one(params.range);
 
+    const parsedFields = many(params.fields).filter((f): f is SearchField =>
+        SEARCH_FIELDS.includes(f as SearchField),
+    );
+
+    // `?contains=` and `?metadata=` are no longer emitted, but a link saved
+    // before the field selector existed has to keep meaning what its author
+    // meant. `contains` was a substring search of the message; `metadata` was a
+    // search of the metadata. Both are now that term with those fields chosen.
+    const legacyContains = one(params.contains);
+    const legacyMetadata = one(params.metadata);
+
+    const fields = parsedFields.length
+        ? parsedFields
+        : legacyMetadata
+          ? (["metadata"] as SearchField[])
+          : DEFAULT_SEARCH_FIELDS;
+
+    const mode =
+        one(params.mode) === "substring" ||
+        (legacyContains !== undefined && parsedFields.length === 0)
+            ? "substring"
+            : "words";
+
     return {
         service: parseSetFilter(params, "service"),
         status: validSubset(parseSetFilter(params, "status"), EVENT_STATUSES),
         run_id: one(params.run),
-        search: one(params.q),
-        contains: one(params.contains),
-        metadata: one(params.metadata),
+        search: one(params.q) ?? legacyContains ?? legacyMetadata,
+        fields,
+        mode,
         range: isRangeKey(range) ? range : DEFAULT_RANGE,
         time_source: parseTimeSource(one(params.time)),
         limit: parseLimit(one(params.limit)),

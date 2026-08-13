@@ -103,6 +103,31 @@ impl TestServer {
         Some(server)
     }
 
+    /// A server with substring search switched on.
+    ///
+    /// `start` leaves `capabilities` at its default, where `trigram` is false —
+    /// so substring search is unavailable unless a test asks for it, the same
+    /// way it is unavailable on a deployment without the extension. Returns
+    /// `None` when pg_trgm is not installed, so these tests skip rather than
+    /// fail on a machine that simply lacks it.
+    pub async fn with_trigram() -> Option<TestServer> {
+        let mut server = Self::with_limits(0, 0).await?;
+
+        let capabilities = server::capabilities::detect_and_apply(&server.pool, false, 0).await;
+
+        if !capabilities.trigram {
+            eprintln!("skipping: pg_trgm is not available on this database");
+            server.finish().await;
+            return None;
+        }
+
+        if let Some(state) = server.state.as_mut() {
+            state.capabilities = capabilities;
+        }
+
+        Some(server)
+    }
+
     /// `events_per_second = 0` disables the token bucket. Pass real numbers to
     /// test the limiter itself.
     pub async fn with_limits(events_per_second: u32, burst_events: u32) -> Option<TestServer> {

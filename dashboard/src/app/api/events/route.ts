@@ -36,6 +36,13 @@ export async function GET(request: NextRequest) {
     status_not: params.getAll("status_not"),
     run_id: params.get("run") ?? undefined,
     search: params.get("q") ?? undefined,
+    // `fields` is a repeated key too, and gets it wrong the same way: a
+    // three-field search would hold on the first page and narrow to one field
+    // on every "load more" after it.
+    fields: params.getAll("fields"),
+    mode: params.get("mode") ?? undefined,
+    // No longer emitted by this dashboard, but forwarded so a stale client
+    // still gets what it asked for.
     contains: params.get("contains") ?? undefined,
     metadata: params.get("metadata") ?? undefined,
     from: params.get("from") ?? undefined,

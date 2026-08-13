@@ -9,41 +9,76 @@ import { Label } from "@/components/ui/label";
 import { FilterChips, setFilterChip } from "@/components/data/filter-chips";
 import { MultiSelectFilter } from "@/components/data/multi-select-filter";
 import { NativeSelect } from "@/components/ui/native-select";
-import { EVENT_STATUSES, type ServiceRecord } from "@/lib/api/types";
+import {
+  EVENT_STATUSES,
+  SEARCH_FIELDS,
+  type SearchField,
+  type ServiceRecord,
+} from "@/lib/api/types";
 import {
   DEFAULT_RANGE,
+  DEFAULT_SEARCH_FIELDS,
   MIN_SEARCH_LENGTH,
   RANGE_PRESETS,
   type EventFilters,
 } from "@/lib/query/filters";
 import { useFilterUrl } from "@/lib/query/use-filter-url";
 
+const FIELD_LABEL: Record<SearchField, string> = {
+  message: "Message",
+  metadata: "Metadata",
+  run_id: "Run ID",
+  id: "Event ID",
+};
+
+/**
+ * What each field does with the term, where it is not obvious from the name.
+ *
+ * Metadata is the one worth stating: the same box means containment or text
+ * depending on what is typed, and nothing on screen would otherwise say so.
+ */
+const FIELD_HINT: Partial<Record<SearchField, string>> = {
+  metadata: "JSON object matches exactly",
+  id: "full id, or a prefix in substring mode",
+};
+
 export function EventFiltersBar({
   services,
   filters,
   tooShort,
+  trigram,
+  notes = [],
 }: {
   services: ServiceRecord[];
   filters: EventFilters;
   tooShort: boolean;
+  /** Whether this database can do substring search at all. */
+  trigram: boolean;
+  /** Anything else worth saying about how the current query was interpreted. */
+  notes?: string[];
 }) {
   const { apply, applySet, clear, clearAll } = useFilterUrl();
-  const [advanced, setAdvanced] = useState(
-    Boolean(filters.metadata || filters.contains),
-  );
+  const [advanced, setAdvanced] = useState(false);
 
   function onSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
-    apply({
-      q: String(data.get("q") ?? "").trim() || undefined,
-      contains: String(data.get("contains") ?? "").trim() || undefined,
-      metadata: String(data.get("metadata") ?? "").trim() || undefined,
-    });
+    apply({ q: String(data.get("q") ?? "").trim() || undefined });
   }
 
   const serviceName = (id: string) =>
     services.find((s) => s.id === id)?.process_name ?? id.slice(0, 8);
+
+  const messages = [
+    tooShort
+      ? `Search needs at least ${MIN_SEARCH_LENGTH} characters — showing unfiltered results.`
+      : null,
+    ...notes,
+  ].filter((m): m is string => m !== null);
+
+  const defaultFields =
+    filters.fields.length === DEFAULT_SEARCH_FIELDS.length &&
+    filters.fields[0] === DEFAULT_SEARCH_FIELDS[0];
 
   return (
     <section className="border border-rule">
@@ -61,10 +96,64 @@ export function EventFiltersBar({
               id="q"
               name="q"
               defaultValue={filters.search ?? ""}
-              placeholder="Whole words, any order"
+              placeholder={
+                filters.mode === "substring"
+                  ? "Substring, including inside words"
+                  : "Whole words, any order"
+              }
               className="pl-7"
             />
           </div>
+        </div>
+
+        {/*
+          A plain array in the URL rather than a SetFilter: `fields_not` would
+          be meaningless, and leaving it parseable would let a hand-typed URL
+          express a question the server has no answer for. Adapted to the
+          control's shape here rather than in the parser.
+        */}
+        <MultiSelectFilter
+          className="w-44"
+          label="Search in"
+          noun="field"
+          emptyLabel="Message"
+          singleMode
+          options={SEARCH_FIELDS.map((field) => ({
+            value: field,
+            label: FIELD_LABEL[field],
+            hint: FIELD_HINT[field],
+          }))}
+          filter={{ values: filters.fields, mode: "include" }}
+          onChange={(next) =>
+            // An empty selection is not a question, so it falls back rather
+            // than sending a search with nothing to match against.
+            apply({
+              fields: next.values.length
+                ? next.values
+                : DEFAULT_SEARCH_FIELDS,
+            })
+          }
+        />
+
+        <div className="w-40">
+          <Label htmlFor="mode" className="rq-label text-[0.625rem]">
+            Match
+          </Label>
+          <NativeSelect
+            id="mode"
+            className="mt-1"
+            value={filters.mode}
+            disabled={!trigram}
+            title={
+              trigram
+                ? undefined
+                : "Substring search needs the pg_trgm extension, which is not installed on this database."
+            }
+            onChange={(e) => apply({ mode: e.target.value })}
+          >
+            <option value="words">Whole words</option>
+            <option value="substring">Substring</option>
+          </NativeSelect>
         </div>
 
         <MultiSelectFilter
@@ -131,32 +220,6 @@ export function EventFiltersBar({
 
         {advanced ? (
           <div className="flex w-full flex-wrap items-end gap-2 border-t border-rule pt-2.5">
-            <div className="min-w-56 flex-1">
-              <Label htmlFor="contains" className="rq-label text-[0.625rem]">
-                Contains
-              </Label>
-              <Input
-                id="contains"
-                name="contains"
-                defaultValue={filters.contains ?? ""}
-                placeholder="Substring, including inside words"
-                className="mt-1"
-              />
-            </div>
-
-            <div className="min-w-56 flex-1">
-              <Label htmlFor="metadata" className="rq-label text-[0.625rem]">
-                Metadata
-              </Label>
-              <Input
-                id="metadata"
-                name="metadata"
-                defaultValue={filters.metadata ?? ""}
-                placeholder='{"customer_id":"123"}'
-                className="mt-1 font-mono text-xs"
-              />
-            </div>
-
             <div className="w-44">
               <Label htmlFor="time" className="rq-label text-[0.625rem]">
                 Order by
@@ -175,27 +238,39 @@ export function EventFiltersBar({
         ) : null}
       </form>
 
-      {tooShort ? (
-        <p
+      {messages.length > 0 ? (
+        <div
           role="status"
           className="border-t border-rule px-2.5 py-2 text-xs text-muted-foreground"
         >
-          Search needs at least {MIN_SEARCH_LENGTH} characters — showing
-          unfiltered results.
-        </p>
+          {messages.map((message) => (
+            <p key={message}>{message}</p>
+          ))}
+        </div>
       ) : null}
 
       <FilterChips
         chips={[
-          filters.search && { key: "q", label: `search: ${filters.search}` },
-          filters.contains && {
-            key: "contains",
-            label: `contains: ${filters.contains}`,
+          // One chip for the term, clearing the fields and mode with it — the
+          // three are one question and leaving two behind would be a filter
+          // nothing on screen explains.
+          filters.search && {
+            key: "q",
+            label: `search: ${filters.search}`,
+            clears: ["q", "fields", "mode"],
           },
-          filters.metadata && {
-            key: "metadata",
-            label: `metadata: ${filters.metadata}`,
-          },
+          filters.search &&
+            !defaultFields && {
+              key: "fields",
+              label: `in: ${filters.fields.map((f) => FIELD_LABEL[f]).join(", ")}`,
+              clears: ["fields"],
+            },
+          filters.search &&
+            filters.mode === "substring" && {
+              key: "mode",
+              label: "substring",
+              clears: ["mode"],
+            },
           setFilterChip("status", filters.status, (v) => v),
           filters.run_id && { key: "run", label: `run: ${filters.run_id}` },
           setFilterChip("service", filters.service, serviceName),
