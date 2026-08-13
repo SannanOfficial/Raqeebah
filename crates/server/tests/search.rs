@@ -43,12 +43,7 @@ fn with_metadata(run: &str, key: &str, message: &str, metadata: Value) -> Value 
 }
 
 /// An event whose sender timestamp is set explicitly rather than to now.
-fn dated(
-    run: &str,
-    key: &str,
-    message: &str,
-    timestamp: chrono::DateTime<chrono::Utc>,
-) -> Value {
+fn dated(run: &str, key: &str, message: &str, timestamp: chrono::DateTime<chrono::Utc>) -> Value {
     json!({
         "idempotency_key": key,
         "run_id": run,
