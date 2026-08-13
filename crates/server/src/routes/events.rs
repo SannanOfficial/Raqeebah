@@ -139,7 +139,8 @@ async fn ingest(
     events: Vec<IncomingEvent>,
 ) -> ApiResult<Vec<EventResponse>> {
     let mut tx = state.db.begin().await?;
-    let outcomes = chain::write_events(&mut tx, service_id, &events).await?;
+    let outcomes =
+        chain::write_events(&mut tx, service_id, &events, state.embedding.is_some()).await?;
     tx.commit().await?;
 
     if let Some(head) = outcomes.iter().rev().find(|o| o.inserted) {

@@ -16,6 +16,13 @@ ed25519-dalek = "3.0.0"
 getrandom = "0.4.3"
 hex = "0.4.3"
 hmac = "0.13.0"
+# Static distilled embeddings, computed in process. `local-only` drops hf-hub
+# and its HTTP client, so the server never reaches the network to embed;
+# `fancy-regex` avoids `onig`, which binds the Oniguruma C library.
+model2vec-rs = { version = "0.2", default-features = false, features = [
+    "local-only",
+    "fancy-regex",
+] }
 rpassword = "7.5.4"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.151"

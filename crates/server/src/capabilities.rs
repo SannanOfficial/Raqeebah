@@ -1,6 +1,6 @@
 use sqlx::{AssertSqlSafe, PgPool};
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, serde::Serialize)]
 pub struct Capabilities {
     pub trigram: bool,
     pub vector: bool,
@@ -44,6 +44,54 @@ pub async fn detect_and_apply(
     check_hardening(pool, &mut capabilities).await;
 
     capabilities
+}
+
+/// Refuses to start when the stored vectors are a different width from the ones
+/// this model produces.
+///
+/// `apply_vector` creates the table with `CREATE TABLE IF NOT EXISTS`, so once
+/// it exists the width is fixed. Swapping the model afterwards would leave the
+/// column untouched and every insert would fail with a pgvector dimension
+/// error and no obvious cause — a failure that surfaces one log line at a time,
+/// forever, far from the change that caused it. Better to refuse at boot and
+/// say exactly what to do.
+///
+/// pgvector stores the declared width directly in `atttypmod`, unlike varchar's
+/// length-plus-header.
+pub async fn check_embedding_dimensions(
+    pool: &PgPool,
+    model_dimensions: usize,
+) -> Result<(), String> {
+    let stored: Option<(i32,)> = sqlx::query_as(
+        "SELECT a.atttypmod FROM pg_attribute a \
+          WHERE a.attrelid = to_regclass('event_embeddings') \
+            AND a.attname = 'embedding' AND a.attnum > 0 AND NOT a.attisdropped",
+    )
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| format!("could not read the embedding column width: {e}"))?;
+
+    // No table yet, so nothing can disagree — the first `apply_vector` will
+    // create it at the model's width.
+    let Some((stored,)) = stored else {
+        return Ok(());
+    };
+
+    if stored <= 0 {
+        return Ok(());
+    }
+
+    if stored as usize != model_dimensions {
+        return Err(format!(
+            "event_embeddings.embedding is vector({stored}) but the configured model \
+             produces {model_dimensions} dimensions. Every insert would be rejected. \
+             Point EMBEDDING_MODEL_PATH at a {stored}-dimension model, or drop the \
+             event_embeddings table to rebuild it at {model_dimensions} — dropping it \
+             discards existing embeddings, not events."
+        ));
+    }
+
+    Ok(())
 }
 
 async fn is_available(pool: &PgPool, name: &str) -> Result<bool, sqlx::Error> {

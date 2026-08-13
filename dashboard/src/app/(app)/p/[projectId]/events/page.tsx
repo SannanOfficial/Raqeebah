@@ -4,7 +4,7 @@ import { EventFiltersBar } from "./event-filters";
 import { EventsTable } from "./events-table";
 import { ErrorPanel } from "@/components/data/error-panel";
 import { LiveRefresh } from "@/components/live/live-refresh";
-import { listServices, tryListEvents } from "@/lib/api/resources";
+import { getCapabilities, listServices, tryListEvents } from "@/lib/api/resources";
 import { currentUser, can } from "@/lib/session";
 import {
   encodeSetFilter,
@@ -29,7 +29,7 @@ export default async function EventsPage({
     (filters.search && filters.search.length < MIN_SEARCH_LENGTH) ||
     (filters.contains && filters.contains.length < MIN_SEARCH_LENGTH);
 
-  const [services, page, user] = await Promise.all([
+  const [services, page, user, capabilities] = await Promise.all([
     listServices(projectId),
     tryListEvents({
       project_id: projectId,
@@ -44,7 +44,12 @@ export default async function EventsPage({
       limit: filters.limit,
     }),
     currentUser(),
+    getCapabilities(),
   ]);
+
+  // The row action is hidden rather than shown-and-broken when the server
+  // cannot search by meaning.
+  const similarity = capabilities.ok && capabilities.data.vector;
 
   return (
     <main className="flex-1 px-4 py-5">
@@ -68,6 +73,7 @@ export default async function EventsPage({
         <EventsTable
           key={filterKey(filters)}
           projectId={projectId}
+          similarity={similarity}
           initial={page.data}
           services={services}
           query={{

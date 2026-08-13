@@ -21,7 +21,7 @@ use server::shutdown::Controller;
 use server::{ServerState, app, capabilities, integrity, keys, live, ratelimit, shutdown, signing};
 use sha2::Sha256;
 use sqlx::{AssertSqlSafe, PgPool, postgres::PgPoolOptions};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tower::ServiceExt;
 use uuid::Uuid;
@@ -49,6 +49,7 @@ pub struct TestServer {
     /// times.
     state: Option<ServerState>,
     signer_task: Option<tokio::task::JoinHandle<()>>,
+    embed_task: Option<tokio::task::JoinHandle<()>>,
 
     /// Dropping this would tell every stream the server is shutting down.
     _controller: Controller,
@@ -57,6 +58,49 @@ pub struct TestServer {
 impl TestServer {
     pub async fn start() -> Option<TestServer> {
         Self::with_limits(0, 0).await
+    }
+
+    /// A server with similarity search switched on.
+    ///
+    /// Returns `None` when pgvector is not installed, so these tests skip the
+    /// same way the suite skips without a database rather than failing on a
+    /// machine that simply lacks the extension.
+    pub async fn with_vector() -> Option<TestServer> {
+        let mut server = Self::with_limits(0, 0).await?;
+
+        let Some(embedder) = dev_embedder() else {
+            eprintln!("skipping: no embedding model at models/potion-base-8M");
+            server.finish().await;
+            return None;
+        };
+
+        let dimensions = embedder.dimensions();
+
+        let mut capabilities =
+            server::capabilities::detect_and_apply(&server.pool, true, dimensions as i32).await;
+
+        if !capabilities.vector {
+            eprintln!("skipping: pgvector is not available on this database");
+            server.finish().await;
+            return None;
+        }
+
+        // The same setup the server runs, including the check that the deployed
+        // `tombstone_event` knows how to erase the queue — so a test schema
+        // missing that migration fails here rather than silently losing the
+        // redaction guarantee.
+        let runtime = server::embed_worker::setup(&server.pool, embedder)
+            .await
+            .expect("the embedding runtime should set up against a migrated schema");
+
+        capabilities.vector = true;
+
+        if let Some(state) = server.state.as_mut() {
+            state.capabilities = capabilities;
+            state.embedding = Some(runtime);
+        }
+
+        Some(server)
     }
 
     /// `events_per_second = 0` disables the token bucket. Pass real numbers to
@@ -120,6 +164,7 @@ impl TestServer {
             live: live::LiveHandle::new(),
             limits: ratelimit::RateLimiter::new(events_per_second, burst_events),
             shutdown,
+            embedding: None,
         };
 
         Some(TestServer {
@@ -129,6 +174,7 @@ impl TestServer {
             scratch,
             state: Some(state),
             signer_task: Some(signer_task),
+            embed_task: None,
             _controller: controller,
         })
     }
@@ -163,6 +209,7 @@ impl TestServer {
         let live = state.live.clone();
         let limits = state.limits.clone();
         let shutdown = state.shutdown.clone();
+        let embedding = state.embedding.clone();
 
         drop(state);
 
@@ -184,7 +231,40 @@ impl TestServer {
             live,
             limits,
             shutdown,
+            embedding,
         });
+    }
+
+    /// Starts the embedding worker.
+    ///
+    /// Separate from construction so a test can write events *before* the
+    /// worker exists — which is how the tombstone-before-embedding race is
+    /// reproduced deterministically rather than hoped for.
+    pub async fn start_embedding(&mut self) {
+        let Some(runtime) = self.state().embedding.clone() else {
+            return;
+        };
+
+        self.embed_task = Some(server::embed_worker::spawn(
+            self.pool.clone(),
+            runtime,
+            self.state().shutdown.clone(),
+        ));
+    }
+
+    /// A session-authenticated JSON POST, for the routes that take a body
+    /// rather than query parameters.
+    pub async fn post_json_as(&self, path: &str, session: &str, body: &str) -> TestResponse {
+        self.send(
+            Request::builder()
+                .method("POST")
+                .uri(path)
+                .header("cookie", format!("raqeebah_session={session}"))
+                .header("content-type", "application/json")
+                .body(Body::from(body.to_owned()))
+                .unwrap(),
+        )
+        .await
     }
 
     /// Inserts a project and a service directly.
@@ -320,6 +400,10 @@ impl TestServer {
             drop(state);
         }
         if let Some(task) = self.signer_task.take() {
+            let _ = task.await;
+        }
+        if let Some(task) = self.embed_task.take() {
+            task.abort();
             let _ = task.await;
         }
         self.pool.close().await;
@@ -495,9 +579,39 @@ async fn connect(url: &str, max_connections: u32) -> PgPool {
 }
 
 /// Points a connection at one schema, keeping any parameters already present.
+///
+/// `public` trails the test schema because an extension's types live in the
+/// schema it was created in — pgvector's `vector` is `public.vector` — and a
+/// search path of the test schema alone could not resolve it. Unqualified DDL
+/// still lands in the test schema, since that is first.
 fn scoped_url(base: &str, schema: &str) -> String {
     let separator = if base.contains('?') { '&' } else { '?' };
-    format!("{base}{separator}options=-csearch_path%3D{schema}")
+    format!("{base}{separator}options=-csearch_path%3D{schema},public")
+}
+
+/// The repository's own model directory, when it has been provisioned.
+///
+/// Loaded once per test binary rather than per server. The model is about 30 MB
+/// and tests run in parallel, so loading it each time made the slower tests miss
+/// their embedding deadline — a failure that looked like a bug in the worker and
+/// was really just eight copies of the same file competing.
+fn dev_embedder() -> Option<std::sync::Arc<server::embedder::Embedder>> {
+    static MODEL: std::sync::OnceLock<Option<std::sync::Arc<server::embedder::Embedder>>> =
+        std::sync::OnceLock::new();
+
+    MODEL
+        .get_or_init(|| {
+            let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .parent()?
+                .parent()?
+                .join("models/potion-base-8M");
+
+            path.is_dir()
+                .then(|| server::embedder::Embedder::load(&path).ok())
+                .flatten()
+                .map(std::sync::Arc::new)
+        })
+        .clone()
 }
 
 fn scratch_dir(schema: &str) -> PathBuf {
@@ -543,5 +657,6 @@ fn environment(
         ingest_events_per_second,
         ingest_burst_events,
         shutdown_timeout_seconds: 30,
+        embedding_model_path: None,
     }
 }

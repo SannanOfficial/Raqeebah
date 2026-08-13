@@ -16,3 +16,6 @@ admin.txt
 viewer.txt
 *.cookies.txt
 sign.sh
+
+# Embedding model, downloaded rather than committed. See the README.
+/models/

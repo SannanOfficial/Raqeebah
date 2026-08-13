@@ -1,6 +1,8 @@
 use server::environment::{Environment, RepairMode};
 use server::{ServerState, app, capabilities, db, partitions, ratelimit, sessions};
-use server::{integrity, live, repair, shutdown, signer_worker, signing, users};
+use server::{
+    embed_worker, embedder, integrity, live, repair, shutdown, signer_worker, signing, users,
+};
 use std::io::{IsTerminal, Write};
 use std::sync::Arc;
 
@@ -35,9 +37,48 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     ensure_superadmin(&db_connection).await?;
 
-    let capabilities =
-        capabilities::detect_and_apply(&db_connection, config.enable_vector, config.embedding_dims)
-            .await;
+    // A configured model is what actually makes similarity search possible, so
+    // it gates the capability rather than `enable_vector` alone. Loading it
+    // first means the table is created at the width the model really produces.
+    let embedder = match (config.enable_vector, config.embedding_model_path.as_deref()) {
+        (true, Some(path)) => Some(Arc::new(embedder::Embedder::load(std::path::Path::new(
+            path,
+        ))?)),
+        (true, None) => {
+            tracing::warn!(
+                "ENABLE_VECTOR is set but EMBEDDING_MODEL_PATH is not; \
+                 similarity search stays disabled"
+            );
+            None
+        }
+        (false, _) => None,
+    };
+
+    let embedding_dimensions = embedder.as_ref().map(|e| e.dimensions());
+
+    let mut capabilities = capabilities::detect_and_apply(
+        &db_connection,
+        embedding_dimensions.is_some(),
+        embedding_dimensions.unwrap_or(config.embedding_dims as usize) as i32,
+    )
+    .await;
+
+    if let Some(dimensions) = embedding_dimensions {
+        capabilities::check_embedding_dimensions(&db_connection, dimensions).await?;
+    }
+
+    // Everything the feature needs, proved before anything can be written that
+    // would depend on it. `capabilities.vector` is then set from this single
+    // value so the API gate, the enqueue and the worker cannot disagree.
+    let embedding = match (capabilities.vector, embedder.clone()) {
+        (true, Some(e)) => Some(
+            embed_worker::setup(&db_connection, e)
+                .await
+                .map_err(|e| -> Box<dyn std::error::Error> { e.into() })?,
+        ),
+        _ => None,
+    };
+    capabilities.vector = embedding.is_some();
 
     partitions::ensure_partitions(&db_connection, 3, capabilities.trigram).await?;
 
@@ -117,6 +158,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
 
+    // Nothing here has to happen before the listener binds any more: an event
+    // written while the worker is still starting carries its own queue row, so
+    // it waits to be embedded rather than being missed. That used to be a real
+    // startup gap, and it is now structurally impossible.
+    let embed_task = embedding
+        .clone()
+        .map(|runtime| embed_worker::spawn(db_connection.clone(), runtime, shutdown.clone()));
+
     let signer = Arc::new(signer);
     let (signer_worker, signer_task) =
         signer_worker::spawn(db_connection.clone(), integrity.clone(), signer.clone());
@@ -133,6 +182,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         live: live::LiveHandle::new(),
         limits,
         shutdown: shutdown.clone(),
+        embedding,
     };
 
     let listener = tokio::net::TcpListener::bind("0.0.0.0:3000").await?;
@@ -158,6 +208,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // The worker's channel is now closed, so it flushes and exits on its own.
     if let Err(e) = signer_task.await {
         tracing::error!(error = %e, "signing worker did not stop cleanly");
+    }
+
+    // Holds a pool clone, so it has to finish before the close below.
+    if let Some(task) = embed_task
+        && let Err(e) = task.await
+    {
+        tracing::error!(error = %e, "embedding worker did not stop cleanly");
     }
 
     // After the worker, which is the last writer to it.

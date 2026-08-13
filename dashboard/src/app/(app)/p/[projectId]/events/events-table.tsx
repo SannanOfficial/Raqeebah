@@ -22,6 +22,7 @@ export function EventsTable({
   query,
   timeSource,
   canTombstone,
+  similarity,
 }: {
   projectId: string;
   initial: EventPage;
@@ -29,6 +30,7 @@ export function EventsTable({
   query: UrlParams;
   timeSource: TimeSource;
   canTombstone: boolean;
+  similarity: boolean;
 }) {
   const [pages, setPages] = useState<EventRecord[][]>([]);
   const [cursor, setCursor] = useState(initial.next_cursor);
@@ -138,6 +140,8 @@ export function EventsTable({
                 serviceName={serviceNames.get(event.service_id)}
                 timeSource={timeSource}
                 canTombstone={canTombstone}
+            projectId={projectId}
+            similarity={similarity}
               />
             ))}
           </TableBody>

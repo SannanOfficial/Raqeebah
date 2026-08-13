@@ -1,5 +1,7 @@
 "use client";
 
+import Link from "next/link";
+import type { Route } from "next";
 import { useState } from "react";
 import { ChevronRightIcon } from "lucide-react";
 
@@ -17,11 +19,16 @@ export function EventRow({
   serviceName,
   timeSource,
   canTombstone,
+  projectId,
+  similarity,
 }: {
   event: EventRecord;
   serviceName?: string;
   timeSource: TimeSource;
   canTombstone: boolean;
+  projectId: string;
+  /** Whether this server can do similarity search at all. */
+  similarity: boolean;
 }) {
   const [open, setOpen] = useState(false);
 
@@ -88,6 +95,8 @@ export function EventRow({
               event={event}
               serviceName={serviceName}
               canTombstone={canTombstone}
+              projectId={projectId}
+              similarity={similarity}
             />
           </TableCell>
         </TableRow>
@@ -133,10 +142,14 @@ function EventDetail({
   event,
   serviceName,
   canTombstone,
+  projectId,
+  similarity,
 }: {
   event: EventRecord;
   serviceName?: string;
   canTombstone: boolean;
+  projectId: string;
+  similarity: boolean;
 }) {
   return (
     <div className="border-t border-rule px-4 py-3">
@@ -185,6 +198,17 @@ function EventDetail({
           <pre className="rq-data mt-1 overflow-auto border border-rule bg-paper p-2 text-xs">
             {JSON.stringify(event.metadata, null, 2)}
           </pre>
+        </div>
+      ) : null}
+
+      {similarity && !event.tombstoned && event.message !== null ? (
+        <div className="mt-3">
+          <Link
+            href={`/p/${projectId}/similar?like=${encodeURIComponent(event.id)}` as Route}
+            className="rq-label text-[0.625rem] underline underline-offset-2"
+          >
+            Find similar events
+          </Link>
         </div>
       ) : null}
 

@@ -11,7 +11,12 @@ pub enum RepairMode {
 pub struct Environment {
     pub database_url: String,
     pub enable_vector: bool,
+    /// Kept so existing configs do not break, but no longer load-bearing: the
+    /// width now comes from the model that will actually produce the vectors.
     pub embedding_dims: i32,
+    /// A directory holding config.json, tokenizer.json and model.safetensors.
+    /// Without one, similarity search stays off whatever `enable_vector` says.
+    pub embedding_model_path: Option<String>,
     pub signing_key_path: String,
     pub integrity_store_path: String,
     pub reset_superadmin: Option<String>,
@@ -37,10 +42,11 @@ impl Environment {
             .map(|v| v == "true" || v == "1")
             .unwrap_or(false);
 
-        let embedding_dims = flag(&args, "--embedding-dims")
-            .or_else(|| std::env::var("EMBEDDING_DIMS").ok())
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(384);
+        let embedding_dims = strict(&args, "--embedding-dims", "EMBEDDING_DIMS", 384i32)?;
+
+        let embedding_model_path = flag(&args, "--embedding-model-path")
+            .or_else(|| std::env::var("EMBEDDING_MODEL_PATH").ok())
+            .filter(|path| !path.trim().is_empty());
 
         let signing_key_path = flag(&args, "--signing-key-path")
             .or_else(|| std::env::var("SIGNING_KEY_PATH").ok())
@@ -121,6 +127,7 @@ impl Environment {
             database_url,
             enable_vector,
             embedding_dims,
+            embedding_model_path,
             signing_key_path,
             integrity_store_path,
             reset_superadmin,

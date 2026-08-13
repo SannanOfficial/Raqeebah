@@ -4,6 +4,9 @@ import { notFound } from "next/navigation";
 
 import { apiFetch, apiRequire, type ApiResult } from "./client";
 import type {
+  Capabilities,
+  EventRecord,
+  SimilarResponse,
   AnalyticsResponse,
   AuditPage,
   AuditVerificationReport,
@@ -308,4 +311,44 @@ export function removeMembership(
     `/users/${encodeURIComponent(userId)}/memberships/${encodeURIComponent(projectId)}`,
     { method: "DELETE" },
   );
+}
+
+export function getCapabilities(): Promise<ApiResult<Capabilities>> {
+  return apiFetch("/capabilities");
+}
+
+export function findSimilar(query: {
+  project_id: string;
+  like_event_id?: string;
+  text?: string;
+  service_id?: readonly string[];
+  limit?: number;
+}): Promise<ApiResult<SimilarResponse>> {
+  return apiFetch("/events/similar", { method: "POST", body: query });
+}
+
+/**
+ * One event, for showing what a similarity search is comparing against.
+ *
+ * Goes through the project-scoped list rather than an id lookup, so a reader
+ * cannot probe for events outside their projects.
+ */
+export async function tryGetEvent(
+  projectId: string,
+  eventId: string,
+): Promise<ApiResult<EventRecord>> {
+  const page = await tryListEvents({ project_id: projectId, limit: 500 });
+  if (!page.ok) return page;
+
+  const found = page.data.events.find((e) => e.id === eventId);
+  if (!found) {
+    return {
+      ok: false,
+      status: 404,
+      code: "not_found",
+      message: "Event not found.",
+    };
+  }
+
+  return { ok: true, status: 200, data: found };
 }

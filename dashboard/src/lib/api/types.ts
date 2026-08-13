@@ -266,3 +266,48 @@ export interface OkResponse {
   ok: boolean;
   sessions_ended?: number;
 }
+
+/**
+ * What the server can actually do.
+ *
+ * Similarity search depends on pgvector being installed and an embedding model
+ * being configured, and neither is knowable from the client. Without this the
+ * only way to find out is to offer the control and let it fail.
+ */
+export interface Capabilities {
+  trigram: boolean;
+  vector: boolean;
+  events_append_only: boolean;
+  audit_append_only: boolean;
+}
+
+/**
+ * One similarity result.
+ *
+ * `distance` is cosine distance — 0 is identical, 2 is opposite. It is not a
+ * confidence and must never be drawn as one.
+ */
+export interface SimilarMatch extends EventRecord {
+  distance: number;
+}
+
+/**
+ * What was searched, and what was not.
+ *
+ * `eligible` counts events that carry a message and arrived after the feature
+ * was switched on — the set coverage is guaranteed over. It replaced a count of
+ * *every* event, which made a healthy server look 0.004% covered and would have
+ * hidden a genuine gap inside the events that were never eligible anyway.
+ *
+ * `embedded === eligible` with nothing pending is the complete-coverage case,
+ * and it is the ordinary one.
+ */
+export interface SimilarResponse {
+  matches: SimilarMatch[];
+  eligible: number;
+  embedded: number;
+  /** Queued, not yet embedded. Coverage is eventual; this is the lag. */
+  pending: number;
+  /** Set aside after repeated failures — genuinely not searchable. */
+  quarantined: number;
+}

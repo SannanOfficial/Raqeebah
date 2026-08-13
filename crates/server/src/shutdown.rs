@@ -32,6 +32,12 @@ impl Controller {
 }
 
 impl Shutdown {
+    /// A non-blocking check, for a loop that is draining work and wants to stop
+    /// between batches rather than park on `wait`.
+    pub fn is_shutting_down(&self) -> bool {
+        *self.rx.borrow()
+    }
+
     /// Resolves once shutdown has been requested, and immediately thereafter.
     pub async fn wait(&self) {
         let mut rx = self.rx.clone();

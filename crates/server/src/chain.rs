@@ -91,10 +91,19 @@ pub(crate) fn line_count(message: Option<&str>) -> i32 {
         .unwrap_or(1)
 }
 
+/// Writes a batch onto the service's chain.
+///
+/// `embed` queues the inserted messages for embedding **inside this
+/// transaction**. It lives here rather than in the caller for the same reason
+/// the erasure lives inside `tombstone_event`: it must not be possible to write
+/// an event and forget it. A queue row and its event then become visible at the
+/// same instant, which is what makes coverage a property of the schema rather
+/// than of how fast a background worker happens to be scanning.
 pub async fn write_events(
     tx: &mut Transaction<'_, Postgres>,
     service_id: Uuid,
     events: &[IncomingEvent],
+    embed: bool,
 ) -> ApiResult<Vec<WriteOutcome>> {
     lock_service(tx, service_id).await?;
     let (mut sequence_number, mut previous_hash) = current_head(tx, service_id).await?;
@@ -186,6 +195,24 @@ pub async fn write_events(
     }
 
     update_rollups(tx, service_id, events, &outcomes).await?;
+
+    if embed {
+        // Only rows that were actually inserted, and only those carrying text.
+        // Lifecycle events have no message and nothing to embed.
+        let mut ids = Vec::new();
+        let mut stamps = Vec::new();
+
+        for (event, outcome) in events.iter().zip(&outcomes) {
+            if let Some(id) = outcome.id
+                && event.message.is_some()
+            {
+                ids.push(id);
+                stamps.push(event.timestamp);
+            }
+        }
+
+        crate::embed_worker::enqueue(tx, &ids, &stamps).await?;
+    }
 
     Ok(outcomes)
 }

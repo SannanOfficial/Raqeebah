@@ -1,4 +1,5 @@
 use crate::capabilities::Capabilities;
+use crate::embed_worker::EmbeddingRuntime;
 use crate::environment::Environment;
 use crate::integrity::IntegrityStore;
 use crate::live::LiveHandle;
@@ -24,6 +25,15 @@ pub struct ServerState {
     pub live: LiveHandle,
     pub limits: RateLimiter,
     pub shutdown: Shutdown,
+    /// Present only when *every* precondition holds: pgvector installed, the
+    /// tables in place, the deployed `tombstone_event` aware of the queue, the
+    /// stored dimensions matching, and the model loaded.
+    ///
+    /// One value rather than a capability flag beside an optional model,
+    /// because those are two gates over one feature and can disagree —
+    /// producing either an enqueue with nothing draining it or a worker looping
+    /// on a table that does not exist. `capabilities.vector` is set from this.
+    pub embedding: Option<EmbeddingRuntime>,
 }
 
 pub fn app(state: ServerState) -> Router {
@@ -52,6 +62,8 @@ pub fn app(state: ServerState) -> Router {
             get(routes::query::list_events).post(routes::events::create),
         )
         .route("/events/batch", post(routes::events::create_batch))
+        .route("/events/similar", post(routes::similar::find_similar))
+        .route("/capabilities", get(routes::similar::capabilities))
         .route(
             "/events/{event_id}/tombstone",
             post(routes::tombstone::tombstone_event),
@@ -88,6 +100,8 @@ pub mod auth;
 pub mod capabilities;
 pub mod chain;
 pub mod db;
+pub mod embed_worker;
+pub mod embedder;
 pub mod environment;
 pub mod error;
 pub mod integrity;

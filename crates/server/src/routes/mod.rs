@@ -6,6 +6,7 @@ pub mod filters;
 pub mod projects;
 pub mod query;
 pub mod services;
+pub mod similar;
 pub mod stream;
 pub mod tombstone;
 pub mod users;
