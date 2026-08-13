@@ -11,8 +11,9 @@ import {
 import { one } from "@/lib/query/filters";
 import { SimilarSearch } from "./similar-search";
 import { SimilarResults } from "./similar-results";
+import { SimilarityNote } from "./similarity-note";
 
-export const metadata: Metadata = { title: "Similar" };
+export const metadata: Metadata = { title: "Similarity search" };
 
 export default async function SimilarPage({
   params,
@@ -34,7 +35,9 @@ export default async function SimilarPage({
   if (!capabilities.ok || !capabilities.data.vector) {
     return (
       <main className="mx-auto max-w-5xl px-4 py-8">
-        <h1 className="rq-plate-title">Similar events</h1>
+        <h1 className="text-lg font-semibold tracking-tight">
+          Similarity search
+        </h1>
         <div className="mt-6">
           <ErrorPanel
             code="feature_unavailable"
@@ -61,11 +64,12 @@ export default async function SimilarPage({
 
   return (
     <main className="mx-auto max-w-5xl px-4 py-8">
-      <h1 className="rq-plate-title">Similar events</h1>
-      <p className="rq-body mt-2 max-w-[60ch]">
-        Ranked by meaning rather than by words. Results are ordered by distance,
-        not by time.
-      </p>
+      <div className="flex items-center gap-2">
+        <h1 className="text-lg font-semibold tracking-tight">
+          Similarity search
+        </h1>
+        <SimilarityNote />
+      </div>
 
       <div className="mt-6">
         <SimilarSearch

@@ -26,7 +26,7 @@ export default async function ProjectLayout({
     { href: `/p/${projectId}/services` as Route, label: "Services" },
     { href: `/p/${projectId}/compare` as Route, label: "Compare" },
     ...(similarity
-      ? [{ href: `/p/${projectId}/similar` as Route, label: "Similar" }]
+      ? [{ href: `/p/${projectId}/similar` as Route, label: "Similarity search" }]
       : []),
     { href: `/p/${projectId}/integrity` as Route, label: "Integrity" },
   ];

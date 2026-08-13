@@ -222,6 +222,22 @@ async fn embed_query(
         .next()
         .ok_or_else(|| ApiError::Internal(anyhow::anyhow!("the embedder returned nothing")))?;
 
+    // Text with no in-vocabulary tokens pools to a zero vector — Model2Vec is a
+    // lookup and a pool, with no forward pass to fall back on. Cosine distance
+    // divides by the norm, so pgvector answers NULL for every row rather than
+    // raising, and those nulls travel the whole way to the client. This first
+    // surfaced as a crash in the dashboard rather than an error here.
+    //
+    // Rejected before the query is built, since this is the only place with
+    // enough context to tell the reader what actually went wrong.
+    if vector.iter().all(|v| *v == 0.0) {
+        return Err(ApiError::BadRequest(
+            "none of that text is in the model's vocabulary, so there is nothing \
+             to compare against"
+                .into(),
+        ));
+    }
+
     crate::embed_worker::to_vector_literal(&vector).ok_or_else(|| {
         ApiError::Internal(anyhow::anyhow!("the embedder produced no usable vector"))
     })

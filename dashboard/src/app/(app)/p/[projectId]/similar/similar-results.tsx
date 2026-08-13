@@ -78,9 +78,15 @@ export function SimilarResults({
 
       {matches.length === 0 ? (
         <div className="mt-3">
+          {/*
+            Not "nothing was close enough" — the query orders by distance with a
+            limit and no threshold, so the nearest events always come back. An
+            empty list can only mean there is nothing embedded to rank, and
+            saying otherwise would invent a cutoff that does not exist.
+          */}
           <EmptyState
-            title="No matches"
-            description="Nothing close enough was found among the embedded events. An empty result and a register that has not been embedded yet look the same from here."
+            title="Nothing to search yet"
+            description="No events in this scope have been embedded, so there is nothing to rank against. Events become searchable shortly after they arrive."
           />
         </div>
       ) : (

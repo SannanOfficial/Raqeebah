@@ -276,13 +276,17 @@ async fn pass(pg: &PgPool, runtime: &EmbeddingRuntime) -> Result<usize, sqlx::Er
                 literals.push(literal);
             }
             None => {
-                // pgvector rejects inf and NaN, and a rejected insert would
-                // abort the whole statement forever. Set this one aside instead.
+                // Either the model produced inf or NaN, which pgvector refuses
+                // outright, or it produced a zero vector, which pgvector stores
+                // and then answers NULL for on every comparison. Both would
+                // otherwise recur on every retry — the first aborting the whole
+                // batch's insert, the second silently poisoning results — so
+                // the row is set aside instead.
                 tracing::error!(
                     event_id = %item.event_id,
-                    "the embedder produced a non-finite vector; quarantining"
+                    "the embedder produced an unusable vector; quarantining"
                 );
-                quarantine_one(pg, item, "the model produced a non-finite vector").await?;
+                quarantine_one(pg, item, "the model produced an unusable vector").await?;
             }
         }
     }
@@ -467,11 +471,23 @@ async fn report_lag(pg: &PgPool) {
 
 /// pgvector's text input format, or `None` if the vector cannot be stored.
 ///
+/// Two rejections, both because the vector could not take part in a distance
+/// calculation afterwards.
+///
 /// `f32::to_string` renders infinities and NaN as `inf` and `NaN`, which
 /// pgvector refuses. Emitting one would abort the insert for the whole batch,
 /// and since the batch is retried unchanged, forever.
+///
+/// A zero vector is accepted by pgvector and then poisons every comparison it
+/// takes part in: cosine distance divides by the norm, so `<=>` answers NULL
+/// rather than raising. One stored zero would return a null distance on every
+/// future search that reached it, silently, with nothing in the logs.
 pub fn to_vector_literal(vector: &[f32]) -> Option<String> {
     if vector.iter().any(|v| !v.is_finite()) {
+        return None;
+    }
+
+    if vector.iter().all(|v| *v == 0.0) {
         return None;
     }
 
@@ -621,5 +637,16 @@ mod tests {
         assert_eq!(to_vector_literal(&[1.0, f32::NAN]), None);
         assert_eq!(to_vector_literal(&[f32::INFINITY, 0.0]), None);
         assert_eq!(to_vector_literal(&[f32::NEG_INFINITY]), None);
+    }
+
+    /// pgvector stores this happily and then answers NULL for every distance
+    /// against it, since cosine divides by the norm. A null distance is not an
+    /// error anywhere in the stack, so it travels to the client unremarked —
+    /// which is how this first surfaced, as a crash in the dashboard.
+    #[test]
+    fn a_zero_vector_is_refused_rather_than_rendered() {
+        assert_eq!(to_vector_literal(&[0.0, 0.0, 0.0]), None);
+        assert_eq!(to_vector_literal(&[0.0]), None);
+        assert!(to_vector_literal(&[0.0, 0.0, 0.1]).is_some());
     }
 }
