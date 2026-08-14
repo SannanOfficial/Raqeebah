@@ -41,3 +41,7 @@ uuid = { version = "1.24.0", features = ["v4", "serde"] }
 [dev-dependencies]
 http-body-util = "0.1"
 tower = { version = "0.5", features = ["util"] }
+# For driving several requests at once, which is the only way to test a
+# concurrency cap. Already in the workspace lock via `raqeebah-sdk`, so naming
+# it here adds no new crates.
+futures-util = { version = "0.3", default-features = false, features = ["std"] }

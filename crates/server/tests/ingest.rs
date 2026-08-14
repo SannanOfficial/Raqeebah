@@ -283,3 +283,64 @@ async fn an_unknown_status_is_a_client_error_not_a_crash() {
 
     server.finish().await;
 }
+
+/// The explicit body limit, from both sides.
+///
+/// The number matters: `MAX_INGEST_BODY_BYTES` names what axum had been
+/// enforcing as its undeclared default, so this must not have narrowed what a
+/// real client can send. `raqeebah-core` packs a batch to at most 1 MiB
+/// precisely because the ceiling here is 2, and a batch at that size is what
+/// the CLI and the SDK actually put on the wire — so it has to be accepted.
+#[tokio::test]
+async fn a_maximal_real_batch_is_accepted_and_an_oversized_body_is_not() {
+    let Some(server) = TestServer::start().await else {
+        return;
+    };
+    let creds = server.seed_service("acme", "billing").await;
+
+    // ~1 MiB across 100 events, which is exactly the shape the clients send:
+    // `MAX_BATCH_EVENTS` of them, packed to `MAX_BATCH_BYTES`.
+    let run = run_id();
+    let filler = "y".repeat(10 * 1024);
+    let realistic = batch(
+        (0..100)
+            .map(|i| event(&run, &format!("k{i}"), "log", Some(&filler)))
+            .collect(),
+    );
+    assert!(
+        realistic.len() > 1_000_000 && realistic.len() < server::MAX_INGEST_BODY_BYTES,
+        "the fixture should sit near a real maximal batch, not past the limit: {} bytes",
+        realistic.len()
+    );
+
+    let accepted = server
+        .post_signed("/events/batch", &creds, &realistic)
+        .await;
+    assert_eq!(accepted.status, 200, "{}", accepted.body);
+    assert_eq!(accepted.json()["inserted"], 100);
+
+    // Past the ceiling, the request is refused before any of it is buffered.
+    //
+    // `bad_request`, not `payload_too_large`, and that is load-bearing rather
+    // than an oversight: `AuthenticatedService` flattens the length rejection
+    // into the error envelope on purpose. `classify` in `raqeebah-core` maps
+    // `bad_request` to `Malformed`, so the sender bisects the batch, isolates
+    // the offending event and drops it. Any code it did not recognise would
+    // classify as retryable, and an oversized event would be resent forever
+    // while everything behind it waited.
+    let run = run_id();
+    let oversized = batch(
+        (0..300)
+            .map(|i| event(&run, &format!("k{i}"), "log", Some(&filler)))
+            .collect(),
+    );
+    assert!(oversized.len() > server::MAX_INGEST_BODY_BYTES);
+
+    let refused = server
+        .post_signed("/events/batch", &creds, &oversized)
+        .await;
+    assert_eq!(refused.status, 400, "{}", refused.body);
+    assert_eq!(refused.error_code(), "bad_request");
+
+    server.finish().await;
+}

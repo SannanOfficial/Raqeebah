@@ -1,5 +1,5 @@
 use server::environment::{Environment, RepairMode};
-use server::{ServerState, app, capabilities, db, partitions, ratelimit, sessions};
+use server::{ServerState, app, capabilities, db, login, partitions, ratelimit, sessions};
 use server::{
     embed_worker, embedder, integrity, live, repair, shutdown, signer_worker, signing, users,
 };
@@ -13,7 +13,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let config = Environment::load()?;
 
-    let db_connection = db::connect(&config.database_url).await?;
+    let db_connection = db::connect(&config.database_url, config.database_max_connections).await?;
     sqlx::query("SELECT 1").execute(&db_connection).await?;
     tracing::info!("database connected");
 
@@ -133,12 +133,33 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         );
     }
 
+    let login = login::LoginGuard::new(
+        config.login_attempts_per_minute,
+        config.login_global_attempts_per_second,
+        config.login_max_concurrent,
+    );
+
+    if config.login_attempts_per_minute == 0 || config.login_global_attempts_per_second == 0 {
+        tracing::warn!(
+            "login rate limiting is disabled; password guessing is bounded only by \
+             --login-max-concurrent"
+        );
+    } else {
+        tracing::info!(
+            attempts_per_minute = config.login_attempts_per_minute,
+            global_attempts_per_second = config.login_global_attempts_per_second,
+            max_concurrent = config.login_max_concurrent,
+            "login rate limit active"
+        );
+    }
+
     let session_pool = db_connection.clone();
     let session_shutdown = shutdown.clone();
     // The limiter's idle sweep rides this timer rather than owning one: it is
     // the same class of housekeeping, and a fourth task would be a fourth thing
     // to drain.
     let session_limits = limits.clone();
+    let session_login = login.clone();
     let session_timer = tokio::spawn(async move {
         let mut ticker = tokio::time::interval(std::time::Duration::from_secs(3_600));
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -155,6 +176,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
 
             session_limits.sweep();
+            session_login.sweep();
         }
     });
 
@@ -181,6 +203,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         signer_worker,
         live: live::LiveHandle::new(),
         limits,
+        login,
         shutdown: shutdown.clone(),
         embedding,
     };

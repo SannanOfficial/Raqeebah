@@ -145,6 +145,16 @@ pub async fn create_user(
     Ok(id)
 }
 
+/// Checks an email and password.
+///
+/// The Argon2 work runs on the blocking pool, not on an async worker. It costs
+/// ~19 MB and tens of milliseconds by design, and doing that inline blocks the
+/// executor thread it lands on — with a handful of workers, enough concurrent
+/// logins stop the runtime answering *anything*, ingest included. That is a
+/// denial of service against the whole product from an unauthenticated
+/// endpoint, and no request-rate limit fixes it, because the damage is done by
+/// the requests that are admitted. `spawn_blocking` moves it somewhere that
+/// blocking is expected; `LoginGuard` bounds how many run at once.
 pub async fn authenticate(pool: &PgPool, email: &str, password: &str) -> ApiResult<User> {
     let email = email.trim().to_lowercase();
 
@@ -154,14 +164,22 @@ pub async fn authenticate(pool: &PgPool, email: &str, password: &str) -> ApiResu
             .fetch_optional(pool)
             .await?;
 
+    let password = password.to_string();
+
     let Some((id, email, password_hash, role)) = row else {
         // Hash anyway so a missing account does not return measurably faster
         // than a wrong password, which would allow enumerating valid emails.
-        let _ = hash_password(password);
+        // Off the async workers for the same reason as the real path — and this
+        // is the branch an attacker reaches without needing a valid account.
+        let _ = tokio::task::spawn_blocking(move || hash_password(&password)).await;
         return Err(ApiError::Unauthenticated);
     };
 
-    if !verify_password(password, &password_hash) {
+    let verified = tokio::task::spawn_blocking(move || verify_password(&password, &password_hash))
+        .await
+        .map_err(|e| ApiError::Internal(anyhow::anyhow!("password verification failed: {e}")))?;
+
+    if !verified {
         return Err(ApiError::Unauthenticated);
     }
 

@@ -1,7 +1,7 @@
 use crate::ServerState;
 use crate::audit::{self, AuditAction, AuditEntry};
 use crate::auth::Authenticated;
-use crate::error::ApiResult;
+use crate::error::{ApiError, ApiResult};
 use crate::sessions;
 use crate::users;
 use axum::Json;
@@ -56,16 +56,35 @@ pub async fn login(
     jar: CookieJar,
     Json(body): Json<LoginRequest>,
 ) -> ApiResult<impl IntoResponse> {
-    let user = match users::authenticate(&state.db, &body.email, &body.password).await {
+    let email = body.email.trim().to_lowercase();
+
+    // Before the database, before Argon2, and before any audit entry.
+    //
+    // The ordering is the point. A failed login writes to `audit_log`, and that
+    // write takes a table-wide lock because the log is a hash chain — so
+    // unthrottled login spam would serialise every audit write in the instance
+    // behind it, tombstones and service registrations included. Refusing here
+    // means a rejected attempt costs a hash-map lookup and nothing else, and
+    // the audit write rate is bounded by the same limits without the log itself
+    // needing to change.
+    //
+    // The permit is a real binding: it holds a seat until the end of this
+    // function, which is what caps concurrent password verification.
+    let _permit = state
+        .login
+        .admit(&email)
+        .map_err(|refusal| ApiError::rate_limited(refusal.retry_after()))?;
+
+    let user = match users::authenticate(&state.db, &email, &body.password).await {
         Ok(user) => user,
         Err(e) => {
             record_audit(
                 &state,
                 AuditEntry {
                     actor_id: None,
-                    actor_email: Some(body.email.trim().to_lowercase()),
+                    actor_email: Some(email.clone()),
                     action: AuditAction::LoginFailed,
-                    target_id: body.email.trim().to_lowercase(),
+                    target_id: email,
                     details: serde_json::json!({}),
                 },
             )

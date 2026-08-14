@@ -26,6 +26,19 @@ pub struct Environment {
     /// Sustained ingest budget per service. Zero disables the limit.
     pub ingest_events_per_second: u32,
     pub ingest_burst_events: u32,
+    /// Password attempts a minute for one account. Zero disables the buckets;
+    /// the concurrency cap below always applies, because that one protects the
+    /// process rather than enforcing a policy.
+    pub login_attempts_per_minute: u32,
+    /// Password attempts a second across every account combined — the bound an
+    /// attacker cycling through addresses cannot slip.
+    pub login_global_attempts_per_second: u32,
+    /// Password verifications running at once. Argon2 costs ~19 MB and tens of
+    /// milliseconds each, so this is what stands between a login flood and an
+    /// unresponsive server.
+    pub login_max_concurrent: u32,
+    /// Size of the Postgres pool.
+    pub database_max_connections: u32,
     pub shutdown_timeout_seconds: u64,
 }
 
@@ -85,6 +98,36 @@ impl Environment {
             crate::ratelimit::DEFAULT_BURST_EVENTS,
         )?;
 
+        // The login limits are safety limits too, and for the endpoint an
+        // unauthenticated stranger can reach, so they parse strictly as well.
+        let login_attempts_per_minute = strict(
+            &args,
+            "--login-attempts-per-minute",
+            "LOGIN_ATTEMPTS_PER_MINUTE",
+            crate::login::DEFAULT_ATTEMPTS_PER_MINUTE,
+        )?;
+
+        let login_global_attempts_per_second = strict(
+            &args,
+            "--login-global-attempts-per-second",
+            "LOGIN_GLOBAL_ATTEMPTS_PER_SECOND",
+            crate::login::DEFAULT_GLOBAL_ATTEMPTS_PER_SECOND,
+        )?;
+
+        let login_max_concurrent = strict(
+            &args,
+            "--login-max-concurrent",
+            "LOGIN_MAX_CONCURRENT",
+            crate::login::DEFAULT_MAX_CONCURRENT,
+        )?;
+
+        let database_max_connections = strict(
+            &args,
+            "--database-max-connections",
+            "DATABASE_MAX_CONNECTIONS",
+            DEFAULT_MAX_CONNECTIONS,
+        )?;
+
         let shutdown_timeout_seconds = strict(
             &args,
             "--shutdown-timeout-seconds",
@@ -93,6 +136,7 @@ impl Environment {
         )?;
 
         validate_limits(ingest_events_per_second, ingest_burst_events)?;
+        validate_login_limits(login_max_concurrent, database_max_connections)?;
 
         if shutdown_timeout_seconds == 0 {
             return Err("--shutdown-timeout-seconds must be at least 1".into());
@@ -136,9 +180,47 @@ impl Environment {
             secure_cookies,
             ingest_events_per_second,
             ingest_burst_events,
+            login_attempts_per_minute,
+            login_global_attempts_per_second,
+            login_max_concurrent,
+            database_max_connections,
             shutdown_timeout_seconds,
         })
     }
+}
+
+/// The default Postgres pool.
+///
+/// Twenty rather than ten because this server also holds SSE streams open and
+/// serves a dashboard, and the ingest in-flight cap is sized against it.
+pub const DEFAULT_MAX_CONNECTIONS: u32 = 20;
+
+/// Cross-field rules for the login limits.
+///
+/// The failure this prevents is subtle and would only show under load: password
+/// verification holds a pool connection while it hashes, so if enough
+/// verifications can run at once to drain the pool, a login flood starves ingest
+/// and the dashboard — which is the outage the limit exists to prevent, arrived
+/// at through the limit's own configuration.
+fn validate_login_limits(max_concurrent: u32, max_connections: u32) -> Result<(), String> {
+    if max_concurrent == 0 {
+        return Err("--login-max-concurrent must be at least 1".into());
+    }
+
+    if max_connections == 0 {
+        return Err("--database-max-connections must be at least 1".into());
+    }
+
+    // Half the pool, so a login flood can never take more than its share.
+    if max_concurrent > max_connections / 2 {
+        return Err(format!(
+            "--login-max-concurrent ({max_concurrent}) is more than half of \
+             --database-max-connections ({max_connections}); a login flood could park \
+             enough of the pool to starve ingest and the dashboard"
+        ));
+    }
+
+    Ok(())
 }
 
 /// Cross-field rules for the ingest limits.
@@ -211,6 +293,25 @@ fn flag(args: &[String], name: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The configuration that would defeat the limit it configures: enough
+    /// concurrent password checks to park the pool, so a login flood starves
+    /// ingest and the dashboard — the outage the cap exists to prevent,
+    /// reached through the cap's own settings.
+    #[test]
+    fn login_concurrency_may_not_swallow_the_pool() {
+        assert!(validate_login_limits(4, 20).is_ok());
+        assert!(validate_login_limits(10, 20).is_ok());
+
+        let err = validate_login_limits(11, 20).unwrap_err();
+        assert!(err.contains("--login-max-concurrent"), "{err}");
+        assert!(err.contains("starve"), "{err}");
+
+        // A pool that cannot seat even one verification is misconfigured too.
+        assert!(validate_login_limits(1, 1).is_err());
+        assert!(validate_login_limits(0, 20).is_err());
+        assert!(validate_login_limits(4, 0).is_err());
+    }
 
     fn args(pairs: &[&str]) -> Vec<String> {
         pairs.iter().map(|s| s.to_string()).collect()

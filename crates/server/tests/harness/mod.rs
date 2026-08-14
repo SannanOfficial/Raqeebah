@@ -131,6 +131,20 @@ impl TestServer {
     /// `events_per_second = 0` disables the token bucket. Pass real numbers to
     /// test the limiter itself.
     pub async fn with_limits(events_per_second: u32, burst_events: u32) -> Option<TestServer> {
+        Self::build(events_per_second, burst_events, LoginLimits::OFF).await
+    }
+
+    /// A server whose login limits are live. Ingest metering stays off, so a
+    /// login test does not have to reason about two limiters at once.
+    pub async fn with_login_limits(login: LoginLimits) -> Option<TestServer> {
+        Self::build(0, 0, login).await
+    }
+
+    async fn build(
+        events_per_second: u32,
+        burst_events: u32,
+        login_limits: LoginLimits,
+    ) -> Option<TestServer> {
         let admin_url = database_url()?;
 
         let admin = connect(&admin_url, 1).await;
@@ -181,6 +195,7 @@ impl TestServer {
                 &scratch,
                 events_per_second,
                 burst_events,
+                login_limits,
             )),
             capabilities: capabilities::Capabilities::default(),
             signer,
@@ -188,6 +203,11 @@ impl TestServer {
             signer_worker,
             live: live::LiveHandle::new(),
             limits: ratelimit::RateLimiter::new(events_per_second, burst_events),
+            login: server::login::LoginGuard::new(
+                login_limits.attempts_per_minute,
+                login_limits.global_attempts_per_second,
+                login_limits.max_concurrent,
+            ),
             shutdown,
             embedding: None,
         };
@@ -233,6 +253,7 @@ impl TestServer {
         let capabilities = state.capabilities;
         let live = state.live.clone();
         let limits = state.limits.clone();
+        let login = state.login.clone();
         let shutdown = state.shutdown.clone();
         let embedding = state.embedding.clone();
 
@@ -255,6 +276,7 @@ impl TestServer {
             signer_worker,
             live,
             limits,
+            login,
             shutdown,
             embedding,
         });
@@ -327,6 +349,40 @@ impl TestServer {
             process_name: process.to_string(),
             hmac_key,
         }
+    }
+
+    /// An unauthenticated JSON POST.
+    ///
+    /// `/auth/login` is the only route that reads a body without already
+    /// holding a credential, which is exactly why it needs its own limits.
+    pub async fn post_json(&self, path: &str, body: &str) -> TestResponse {
+        self.send(
+            Request::builder()
+                .method("POST")
+                .uri(path)
+                .header("content-type", "application/json")
+                .body(Body::from(body.to_owned()))
+                .unwrap(),
+        )
+        .await
+    }
+
+    /// Creates a user with a password the caller knows, so a test can drive a
+    /// real sign-in rather than minting a session behind the endpoint's back.
+    pub async fn seed_user(&self, email: &str, password: &str, role: server::users::Role) {
+        server::users::create_user(&self.pool, email, password, role)
+            .await
+            .expect("could not create the user");
+    }
+
+    /// How many audit entries exist. The login limiter's job includes keeping
+    /// this from growing once per refused guess.
+    pub async fn audit_count(&self) -> i64 {
+        let (n,): (i64,) = sqlx::query_as("SELECT count(*) FROM audit_log")
+            .fetch_one(&self.pool)
+            .await
+            .expect("could not count the audit log");
+        n
     }
 
     /// Creates a user and a session, returning the raw cookie value.
@@ -663,11 +719,35 @@ fn load_signer(scratch: &std::path::Path) -> signing::Signer_ {
     signing::load_or_create(&path).expect("could not load the test signing key")
 }
 
+/// How hard the login guard should bite in a given test.
+///
+/// A struct rather than three positional `u32`s because they are all small
+/// numbers of the same type, and transposing two of them would produce a test
+/// that passes for the wrong reason.
+#[derive(Clone, Copy)]
+pub struct LoginLimits {
+    pub attempts_per_minute: u32,
+    pub global_attempts_per_second: u32,
+    pub max_concurrent: u32,
+}
+
+impl LoginLimits {
+    /// Buckets disabled, seats effectively unlimited — what every test that is
+    /// not about login expects, and what keeps this change from silently
+    /// rewriting the rest of the suite.
+    pub const OFF: LoginLimits = LoginLimits {
+        attempts_per_minute: 0,
+        global_attempts_per_second: 0,
+        max_concurrent: 64,
+    };
+}
+
 fn environment(
     database_url: &str,
     scratch: &std::path::Path,
     ingest_events_per_second: u32,
     ingest_burst_events: u32,
+    login: LoginLimits,
 ) -> Environment {
     Environment {
         database_url: database_url.to_string(),
@@ -681,6 +761,10 @@ fn environment(
         secure_cookies: false,
         ingest_events_per_second,
         ingest_burst_events,
+        login_attempts_per_minute: login.attempts_per_minute,
+        login_global_attempts_per_second: login.global_attempts_per_second,
+        login_max_concurrent: login.max_concurrent,
+        database_max_connections: server::environment::DEFAULT_MAX_CONNECTIONS,
         shutdown_timeout_seconds: 30,
         embedding_model_path: None,
     }

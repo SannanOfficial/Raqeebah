@@ -48,6 +48,10 @@ Each execution is a **run**. Its events carry a status: `log` for ordinary outpu
 
 Events are buffered to local SQLite before they are sent and cleared only once the server confirms them, so an outage or a crash delays delivery rather than losing it. The server meters ingestion per service — 1000 events a second sustained with a 20,000-event burst, `INGEST_EVENTS_PER_SECOND` and `INGEST_BURST_EVENTS` to change it, `0` to disable — and answers `429` with a `Retry-After` past that. Shutdown on `SIGTERM` is graceful, bounded by `SHUTDOWN_TIMEOUT_SECONDS` (default 30).
 
+Signing in is metered too, and for a different reason. Password verification is deliberately expensive — that is what makes a stolen password database hard to use — so an unmetered login endpoint is a way to make the server burn its own CPU on request. Three bounds apply: `LOGIN_ATTEMPTS_PER_MINUTE` per account (default 10), `LOGIN_GLOBAL_ATTEMPTS_PER_SECOND` across all accounts (default 20, which catches someone cycling through addresses), and `LOGIN_MAX_CONCURRENT` verifications at once (default 4). Past any of them the answer is `429` with a `Retry-After`, decided before the password is checked and before anything is written to the audit log. `DATABASE_MAX_CONNECTIONS` (default 20) sizes the pool the last of those is measured against.
+
+Request bodies are capped per route: 2 MiB for a batch of events, 4 KiB for a sign-in, 64 KiB for the dashboard's own calls.
+
 ### Similarity search
 
 Off by default, and **experimental**. When enabled, the server embeds every stored log line and finds events by meaning rather than by words, either from an existing event or from free text. Embedding happens in-process; nothing is sent anywhere.
