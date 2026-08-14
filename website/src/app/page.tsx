@@ -1,10 +1,13 @@
-import type { ReactNode } from "react";
+import Link from "next/link";
 
+import Column from "@/components/Column";
 import Console from "@/components/Console";
 import ContactForm from "@/components/ContactForm";
 import KineticHeadline from "@/components/KineticHeadline";
 import Plate from "@/components/Plate";
-import ThemeToggle from "@/components/ThemeToggle";
+import { Code, Mono, SectionTab, Step, Term } from "@/components/Prose";
+import SiteFooter from "@/components/SiteFooter";
+import SiteHeader from "@/components/SiteHeader";
 import { issuesUrl, site } from "@/lib/site";
 
 export default function Home() {
@@ -12,18 +15,10 @@ export default function Home() {
         <div className="min-h-screen">
             {/* One straight column. The asymmetric offsets and the bleed are gone —
           the poster is carried by type, rules and the flood, not by the grid. */}
-            <div className="mx-auto w-full max-w-[72rem] px-4 sm:px-6 lg:px-10">
-                <header className="flex items-center justify-between gap-6 py-5">
-                    <a href="#top" className="rq-mono uppercase tracking-[0.18em]">
-                        Raqeebah
-                    </a>
-                    <nav className="rq-mono flex items-center gap-4 sm:gap-5">
-                        <a href={site.repo} className="rq-link" target="_blank" rel="noreferrer">
-                            github <span aria-hidden>↗</span>
-                        </a>
-                        <ThemeToggle />
-                    </nav>
-                </header>
+            <Column>
+                {/* The wordmark scrolls rather than navigates here; everywhere
+                    else it is a link home. */}
+                <SiteHeader homeHref="#top" />
 
                 {/* --- Hero ------------------------------------------------------ */}
                 <div id="top" className="rq-rule pt-10 sm:pt-14">
@@ -202,6 +197,14 @@ export default function Home() {
                             The dashboard updates live over websockets.
                         </Step>
                     </ol>
+                    <p className="rq-note mt-8 max-w-[58ch]">
+                        Each step in full, plus the HTTP API, search and chain
+                        verification, is in{" "}
+                        <Link href="/docs" className="rq-link underline">
+                            the documentation
+                        </Link>
+                        .
+                    </p>
                 </section>
 
                 {/* --- Contact ---------------------------------------------------- */}
@@ -230,72 +233,8 @@ export default function Home() {
                     </p>
                 </section>
 
-                <footer className="rq-rule mt-20 flex flex-col gap-3 py-8 sm:flex-row sm:items-center sm:justify-between">
-                    <p className="rq-mono" style={{ color: "var(--rq-muted)" }}>
-                        {site.license} licensed · © 2026 {site.author}
-                    </p>
-                    <a href={site.repo} className="rq-mono rq-link" target="_blank" rel="noreferrer">
-                        source <span aria-hidden>↗</span>
-                    </a>
-                </footer>
-            </div>
+                <SiteFooter />
+            </Column>
         </div>
-    );
-}
-
-/* --- Small building blocks ------------------------------------------------ */
-
-function SectionTab({ children }: { children: ReactNode }) {
-    return <span className="rq-tab rq-plate-tab">{children}</span>;
-}
-
-function Mono({ children }: { children: ReactNode }) {
-    return <code className="rq-mono">{children}</code>;
-}
-
-function Code({ children }: { children: ReactNode }) {
-    return (
-        <pre
-            tabIndex={0}
-            role="group"
-            aria-label="Example command"
-            className="rq-mono mt-3 overflow-x-auto border-2 border-ink px-3 py-2"
-        >
-            <code>
-                <span className="mr-2 select-none" style={{ color: "var(--rq-muted)" }}>
-                    $
-                </span>
-                {children}
-            </code>
-        </pre>
-    );
-}
-
-function Term({
-    term,
-    heading,
-    children,
-}: {
-    term: string;
-    heading: string;
-    children: ReactNode;
-}) {
-    return (
-        <div className="grid gap-x-5 gap-y-1 border-b border-rule py-4 sm:grid-cols-[4.5rem_minmax(0,1fr)]">
-            <dt className="rq-mono">{term}</dt>
-            <dd className="m-0 min-w-0">
-                <p className="font-medium">{heading}</p>
-                <div className="rq-note mt-1">{children}</div>
-            </dd>
-        </div>
-    );
-}
-
-function Step({ n, children }: { n: string; children: ReactNode }) {
-    return (
-        <li className="grid gap-x-5 border-b border-rule py-4 sm:grid-cols-[4.5rem_minmax(0,1fr)]">
-            <span className="rq-mono rq-plate-tab h-fit w-fit px-2 py-0.5">{n}</span>
-            <span className="rq-body">{children}</span>
-        </li>
     );
 }

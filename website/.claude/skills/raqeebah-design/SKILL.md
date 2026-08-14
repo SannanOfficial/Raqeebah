@@ -61,12 +61,31 @@ small text the other way round, knocked out of a flood block (`.rq-plate-tab`,
 Otherwise flood stays on rules, marks and large type. Check contrast under
 **both forced themes**, not just the emulated system one.
 
+`.rq-badge` is the ink knockout for marks such as `internal` or `experimental`,
+and it is ink rather than flood on purpose: the flood already means "this
+section" and "you are here", and a third meaning would dilute both. `Aside`
+puts the flood on a left rule and leaves its text ink, which is the same rule
+seen from the other side.
+
 ## Structure
 
-- **One straight column.** The grid was once asymmetric, with offset spans and
-  a plate bleeding past the container; it was straightened. The poster is
-  carried by type, rules and the flood, not by the grid. Do not reintroduce
-  offsets or bleeds — they were also the main horizontal-scroll risk.
+- **One straight column** — on the poster. The grid was once asymmetric, with
+  offset spans and a plate bleeding past the container; it was straightened. The
+  poster is carried by type, rules and the flood, not by the grid. Do not
+  reintroduce offsets or bleeds — they were also the main horizontal-scroll
+  risk.
+- **The docs are the one scoped exception.** `/docs/*` is two columns at `lg`
+  and above: a ruled navigation column and the article. That is not an offset
+  and not a bleed — both columns start at the container edge, and below `lg` it
+  collapses to the same single column as everything else. The nav is a
+  server-rendered `<nav>` of `next/link` anchors: no disclosure widget, no
+  client state, nothing that would make it a second interactive surface. It is
+  deliberately **not sticky** — a sticky grid item cannot stretch, so the
+  column rule would stop at the nav's own height instead of running the row.
+  **Exactly one flood block lives in that column, and it is the current page**
+  (`.rq-nav-item[aria-current="page"]`); group labels stay muted, because two
+  flood blocks in a column read as two section tabs and compete with the
+  article's own.
 - Only the console gets a full `Plate` (`src/components/Plate.tsx`) — a 3px
   frame with its name knocked out of a flood tab straddling the top rule. It is
   the one interactive thing, and the frame is what marks it as such.
@@ -185,9 +204,11 @@ Every technical claim must trace to the parent repo's `README.md` or
 `crates/server/migrations/`. Two facts that are easy to get wrong:
 
 - **The CLI is client-side.** `raqeebah run` / `raqeebah watch` sit alongside
-  your code. Server setup is a release binary or `cargo build --release`, plus
-  `DATABASE_URL` (or `--database-url`) and the schema from
-  `crates/server/migrations/` — the server does **not** run migrations itself.
+  your code. Server setup is a release binary — `raqeebah-server`, published for
+  x86-64 and ARM64 Linux with the schema inside the archive — or
+  `cargo build --release`, plus `DATABASE_URL` (or `--database-url`) and the
+  schema from `crates/server/migrations/`; the server does **not** run
+  migrations itself.
 - The server binds `0.0.0.0:3000`, hardcoded.
 
 The name is left untranslated — no Arabic script, no gloss.

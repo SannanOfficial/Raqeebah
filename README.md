@@ -20,20 +20,7 @@ Raqeebah is a self-hosted platform made for the collective monitoring and manage
     - **Trackers** around specified functions, recording initiation, execution, and success or failure. Unlike the CLI, an SDK knows what it is measuring, so it can assert `success` or `failure` outright.
     - **Logging hooks** attached once at startup to your existing setup (Rust's `tracing` or `log`, Python's `logging`, Node's `winston`/`pino`). After that every call through that logger is captured and tagged with its source, with nothing else to change.
 
-    **The Rust SDK is the one that exists so far** — `crates/sdk`, async, built on the same buffer and sender the CLI uses. Python and Node.js are still to come.
-
-    ```rust
-    let raqeebah = Raqeebah::connect(
-        Config::new(server, service_id, api_key)
-            .buffer(Buffering::Durable("/var/lib/myapp/raqeebah".into())),
-    ).await?;
-
-    raqeebah.track("nightly-report", async { generate_report().await }).await?;
-
-    raqeebah.shutdown(Duration::from_secs(5)).await?;
-    ```
-
-    `track` returns your future's own `Result` untouched, and re-raises a panic after recording it — Raqeebah watches the work rather than taking part in it. The shutdown is not optional: `Drop` cannot flush, because there is no async in `Drop`, so without it whatever is still buffered waits for the next start.
+    **The Rust SDK is the one that exists so far** — `crates/sdk`, async, built on the same buffer and sender the CLI uses. Python and Node.js are still to come. See [Rust SDK](#rust-sdk) below for how to add it and what it offers, and `crates/sdk/examples/` for programs you can run.
 
 ### What Raqeebah Currently Does Not Track:
 1. Remote file changes
@@ -66,9 +53,62 @@ To enable it:
 **Only events recorded after it is switched on are searchable.** There is no backfill. From that point coverage is guaranteed: every event carrying a message is queued for embedding in the same transaction that stores the event, so a crash, a restart or an outage delays embedding rather than skipping it. Coverage is eventual, and the search page reports what is still pending and what has been quarantined after repeated failures.
 
 Long messages are embedded from roughly their first 2 KB. Stop the old server before starting a new one on upgrade — a previous binary still serving ingest writes no queue rows. Changing model means dropping `event_embeddings` and `embedding_epoch` together; dropping the table alone leaves a stale enabled-from date and the server treats uncovered history as covered. A redacted event has no embedding and cannot acquire one.
+
+### Rust SDK
+
+For sending from inside the program rather than watching it from outside. It is not published to crates.io yet, so depend on it from git and pin the tag:
+
+```toml
+[dependencies]
+raqeebah-sdk = { git = "https://github.com/SannanOfficial/Raqeebah", tag = "v0.1.0" }
+```
+
+Two optional features, both off by default: `tracing` gives you a `tracing_subscriber::Layer`, and `log` gives you a `log::Log` implementation. Neither is needed for `track` and `run`.
+
+```rust
+use raqeebah_sdk::{Buffering, Config, Raqeebah};
+
+let raqeebah = Raqeebah::connect(
+    Config::new(server, service_id, api_key)
+        .buffer(Buffering::Durable("/var/lib/myapp/raqeebah".into())),
+).await?;
+
+// A run you drive yourself.
+let run = raqeebah.run("nightly-report").await?;
+run.log("gathering yesterday's rows").await?;
+run.success().await?;
+
+// Or the same thing around a future.
+raqeebah.track("nightly-report", async { generate_report().await }).await?;
+
+raqeebah.shutdown(Duration::from_secs(5)).await?;
+```
+
+`connect` is a real handshake, not just construction — it calls `POST /services/whoami`, so a wrong key fails in front of you rather than surfacing later as a rejected signature on a background thread. It also opens an *ambient* run that stays open for the life of the process; bare `raqeebah.log(…)` calls and both logging hooks attach to that one.
+
+`track` returns your future's own `Result` untouched, and re-raises a panic after recording it with `{"panicked": true}` — Raqeebah watches the work rather than taking part in it, so a recording problem never becomes your failure. Those problems go to a `Reporter` instead, which you can supply to route them wherever your other operational messages go.
+
+`log(…).await` returns once the event is committed to the buffer, not once the server has it. The shutdown is not optional: `Drop` cannot flush, because there is no async in `Drop`, so without it whatever is still buffered waits for the next start.
+
+**Try it.** `crates/sdk/examples/` holds five runnable programs. They send real events, so they need a running server and a service registered in the dashboard:
+
+```bash
+export RAQEEBAH_SERVER=https://logs.internal:3000
+export RAQEEBAH_SERVICE_ID=[id from the dashboard]
+export RAQEEBAH_API_KEY=[key shown once at registration]
+
+cargo run -p raqeebah-sdk --example quickstart       # connect, log, shut down
+cargo run -p raqeebah-sdk --example tracked_job      # runs, track, failures, panics
+cargo run -p raqeebah-sdk --example delivery_health  # buffering and a custom Reporter
+cargo run -p raqeebah-sdk --example tracing_hook --features tracing
+cargo run -p raqeebah-sdk --example log_hook --features log
+```
+
+Start with `quickstart`; it is about thirty lines. `delivery_health` is the one to read if you want to know what happens when the server is down — stop the server while it runs and watch the reporter.
+
 ### Getting Started
 
-**1. Run the server.** Take a release binary or build it with `cargo build --release`, give it a `DATABASE_URL`, and apply the schema from `crates/server/migrations/` — the server does not run migrations itself, deliberately: applying them needs privileges the running server should not hold. It binds `0.0.0.0:3000`.
+**1. Run the server.** Take a release binary — `raqeebah-server-[version]-[target].tar.gz`, published for x86-64 and ARM64 Linux, with the schema inside it — or build it with `cargo build --release`, which puts `raqeebah-server` in `target/release/`. Give it a `DATABASE_URL`, and apply the schema from `crates/server/migrations/` — the server does not run migrations itself, deliberately: applying them needs privileges the running server should not hold. It binds `0.0.0.0:3000`.
 
 **2. Set up the dashboard** and use it to create your projects and users, and to register a service for each process you want watched. Registering shows the API key once, and beside it the exact `raqeebah init service …` command to run on the machine that process lives on.
 
@@ -89,8 +129,22 @@ raqeebah init service [project name] [process name] --service-id [id from the da
 
 The key is read from a prompt rather than an argument, so it stays out of your shell history, and the config file it is written to is created `0600`. The CLI only ever holds a service key, which can do nothing but send events for that one service — it never sees a dashboard password.
 
-**4. Start sending**, using the commands above or the SDKs. The dashboard is realtime: it holds an authenticated event stream open, so new events, runs and services appear as they arrive.
+**4. Start sending**, using the commands above or the [Rust SDK](#rust-sdk). The dashboard is realtime: it holds an authenticated event stream open, so new events, runs and services appear as they arrive.
+
+### Documentation and Support
 
 For detailed documentation, visit https://raqeebah.syedsannan.com. Suggestions and bug reports go in the repository's Issues section, or through the contact form on the website.
+
+### Contributing
+
+Contributions are welcome. Two rules, both about making changes reviewable:
+
+**Keep a pull request to one thing.** One or two commits, one context. A PR carrying a broad list of features is not accepted however good each item is — it cannot be reviewed as a unit, and it cannot be reverted as one either. Send the features separately.
+
+**Using an LLM is fine, as long as you have reviewed what it wrote.** There is no disclosure ritual and no penalty for the tool. The condition is ownership: you have read every line, you understand why each one is there, and you can answer for it in review. Code the author cannot explain is what gets turned away, whoever or whatever wrote it.
+
+[CONTRIBUTING.md](CONTRIBUTING.md) has the longer form, including the exact checks CI runs so you can run them first.
+
+### License
 
 This project is licensed under the MIT license as included in the LICENSE file.

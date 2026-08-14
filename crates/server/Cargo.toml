@@ -4,6 +4,18 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+# The package is `server` because it is this workspace's server. The binary is
+# not, because it is released and dropped onto a host beside other people's
+# binaries, where a file called `server` on a `PATH` is nobody's idea of a good
+# neighbour.
+#
+# Declaring the path the inferred binary would have used replaces it rather than
+# adding to it, so there is still exactly one. `src/lib.rs` is untouched and the
+# integration tests keep driving `server::app` in process.
+[[bin]]
+name = "raqeebah-server"
+path = "src/main.rs"
+
 [dependencies]
 anyhow = "1.0.104"
 async-stream = "0.3.6"

@@ -30,3 +30,19 @@ log = ["dep:log"]
 
 [dev-dependencies]
 tokio = { version = "1.53.1", features = ["macros", "rt-multi-thread", "time"] }
+
+# Only the two hook demos are declared, and only so that a check on default
+# features skips them instead of failing to compile them. The other examples
+# stay auto-discovered: from edition 2018 onward `autoexamples` remains true
+# whether or not an `[[example]]` is written, and explicit entries are merged
+# with inferred ones. `examples/common/` is a directory with no `main.rs`, so
+# it is never inferred as a target at all.
+[[example]]
+name = "tracing_hook"
+path = "examples/tracing_hook.rs"
+required-features = ["tracing"]
+
+[[example]]
+name = "log_hook"
+path = "examples/log_hook.rs"
+required-features = ["log"]

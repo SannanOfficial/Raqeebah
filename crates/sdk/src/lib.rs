@@ -75,4 +75,9 @@ pub use hooks::tracing::Layer;
 
 /// Re-exported so callers can supply their own without depending on
 /// `raqeebah-core` directly.
+///
+/// [`ServerError`] is part of that surface rather than an incidental extra:
+/// [`Reporter::discarded`] and [`Reporter::fatal`] both take one, so without it
+/// the trait could be named here but not implemented here.
+pub use raqeebah_core::ServerError;
 pub use raqeebah_core::sender::{Reporter, Trouble};

@@ -21,6 +21,17 @@
   --rq-rule: #c9c9c4;
   --rq-muted: #5e5e5c;
 
+  /* Text knocked out of a flood block, and the focus ring on one.
+
+     Deliberately NOT redefined in either dark block, and that is the whole
+     point of it existing. The flood is a saturated blue in both schemes — it
+     never becomes a light surface — so anything sitting on it needs a light
+     foreground in both. `var(--rq-paper)` looks like the right answer and is
+     not: it flips to #0b0b0c in dark, which puts near-black on #4a4eff at
+     3.58:1 and fails. Held fixed, this clears 8.20:1 on the light flood and
+     4.96:1 on the dark one. */
+  --rq-knockout: #f4f4f2;
+
   background-color: var(--rq-paper);
 }
 
@@ -80,7 +91,7 @@ body {
 
 ::selection {
   background-color: var(--rq-flood);
-  color: var(--rq-paper);
+  color: var(--rq-knockout);
 }
 
 /* Focus is a hard flood rule. On flood-filled surfaces it inverts to paper so
@@ -92,7 +103,7 @@ body {
 }
 
 .rq-on-flood:focus-visible {
-  outline-color: var(--rq-paper);
+  outline-color: var(--rq-knockout);
 }
 
 /* --- Type ------------------------------------------------------------------
@@ -173,7 +184,7 @@ body {
 .rq-plate-tab {
   display: inline-block;
   background-color: var(--rq-flood);
-  color: var(--rq-paper);
+  color: var(--rq-knockout);
   padding: 0.3rem 0.75rem 0.25rem;
 }
 
@@ -209,7 +220,7 @@ body {
 .rq-btn[aria-pressed="true"] {
   background-color: var(--rq-flood);
   border-color: var(--rq-flood);
-  color: var(--rq-paper);
+  color: var(--rq-knockout);
 }
 
 .rq-pick {
@@ -252,6 +263,63 @@ body {
 
 .rq-link:hover {
   color: var(--rq-flood);
+}
+
+/* --- Documentation --------------------------------------------------------
+   A dedicated class rather than utilities layered onto `.rq-plate-tab`: that
+   class sets `display: inline-block` and is defined after the Tailwind import,
+   so a `block` utility would lose to it silently.
+
+   Exactly one flood block lives in the nav column, and it is the current page.
+   Group labels stay muted — a second flood block would read as a second section
+   tab and compete with the article's own.
+   --------------------------------------------------------------------------- */
+
+.rq-nav-item {
+  display: block;
+  font-family: var(--font-spline-mono), ui-monospace, SFMono-Regular, monospace;
+  font-size: 0.8125rem;
+  letter-spacing: 0.005em;
+  color: var(--rq-ink);
+  padding: 0.4rem 0.6rem;
+  border-bottom: 1px solid var(--rq-rule);
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.rq-nav-item:hover {
+  background-color: var(--rq-ink);
+  color: var(--rq-paper);
+}
+
+.rq-nav-item[aria-current="page"] {
+  background-color: var(--rq-flood);
+  color: var(--rq-knockout);
+}
+
+/* A step below `.rq-plate-title`, which the page heading takes. Without its own
+   size a section heading matches the page heading exactly and the page reads as
+   a flat list of equal things. */
+.rq-doc-heading {
+  font-family: var(--font-anybody), ui-sans-serif, system-ui, sans-serif;
+  font-size: clamp(1.15rem, 2vw, 1.5rem);
+  font-variation-settings: "wdth" 112, "wght" 600;
+  line-height: 1.1;
+  letter-spacing: -0.01em;
+  text-transform: uppercase;
+}
+
+/* A mark, not a section name — `internal`, `experimental`. Ink rather than
+   flood, so the flood keeps meaning "this section" and "you are here". */
+.rq-badge {
+  display: inline-block;
+  font-family: var(--font-spline-mono), ui-monospace, monospace;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  background-color: var(--rq-ink);
+  color: var(--rq-paper);
+  padding: 0.15rem 0.45rem;
 }
 
 /* --- Motion ---------------------------------------------------------------

@@ -16,7 +16,36 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  build:
+  # One place decides what is being released. Every other job builds from this
+  # tag and names its archives from this version, so a manual dispatch produces
+  # the same artifacts as the tag push would have.
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.pick.outputs.tag }}
+      version: ${{ steps.pick.outputs.version }}
+    steps:
+      - name: Resolve the tag
+        id: pick
+        env:
+          # `inputs.tag` is empty on a tag push, so this falls through to the
+          # ref. Passed through the environment rather than interpolated into
+          # the script, so the value stays data.
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          case "$TAG" in
+            v[0-9]*) ;;
+            *)
+              echo "expected a v-prefixed version tag, got '$TAG'" >&2
+              exit 1
+              ;;
+          esac
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+
+  build-cli:
+    needs: version
     strategy:
       fail-fast: false
       matrix:
@@ -36,6 +65,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ needs.version.outputs.tag }}
 
       - uses: dtolnay/rust-toolchain@1ff72ee08e3cb84d84adba594e0a297990fc1ed3
         with:
@@ -54,13 +85,17 @@ jobs:
       - name: Build
         run: cargo build --profile release-cli --target ${{ matrix.target }} -p raqeebah
 
+      # The archive name, the directory inside it and the binary inside that are
+      # a contract with website/public/install.sh, which reconstructs all three
+      # from the version and the target. None of them may change.
       - name: Package (unix)
         if: matrix.os != 'windows-latest'
         shell: bash
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
           set -euo pipefail
-          version="${GITHUB_REF_NAME#v}"
-          name="raqeebah-${version}-${{ matrix.target }}"
+          name="raqeebah-${VERSION}-${{ matrix.target }}"
           mkdir -p "dist/${name}"
           cp "target/${{ matrix.target }}/release-cli/raqeebah" "dist/${name}/"
           cp LICENSE README.md "dist/${name}/"
@@ -70,10 +105,11 @@ jobs:
       - name: Package (windows)
         if: matrix.os == 'windows-latest'
         shell: bash
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
           set -euo pipefail
-          version="${GITHUB_REF_NAME#v}"
-          name="raqeebah-${version}-${{ matrix.target }}"
+          name="raqeebah-${VERSION}-${{ matrix.target }}"
           mkdir -p "dist/${name}"
           cp "target/${{ matrix.target }}/release-cli/raqeebah.exe" "dist/${name}/"
           cp LICENSE README.md "dist/${name}/"
@@ -82,15 +118,75 @@ jobs:
 
       - uses: actions/upload-artifact@b4b15b8c7c6ac21ea08fcf65892d2ee8f75cf882
         with:
-          name: ${{ matrix.target }}
+          name: cli-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+
+  build-server:
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-latest
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-24.04-arm
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ needs.version.outputs.tag }}
+
+      - uses: dtolnay/rust-toolchain@1ff72ee08e3cb84d84adba594e0a297990fc1ed3
+        with:
+          toolchain: stable
+          targets: ${{ matrix.target }}
+
+      # gnu rather than musl, and Linux only. The server reaches `tokenizers`
+      # through `model2vec-rs`, and `tokenizers` pulls in `esaxx-rs`, which
+      # compiles C++. `musl-tools` ships `musl-gcc` and no `musl-g++`, so a
+      # static musl server would not link. Each leg runs on its own
+      # architecture's runner, so nothing is cross-compiled.
+      #
+      # `release`, not `release-cli`. That profile trades speed for size because
+      # the CLI is copied onto every host that runs a wrapped job; the server is
+      # one long-lived process serving ingest, and should be fast.
+      - name: Build
+        run: cargo build --release --target ${{ matrix.target }} -p server
+
+      - name: Package
+        shell: bash
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          name="raqeebah-server-${VERSION}-${{ matrix.target }}"
+          mkdir -p "dist/${name}"
+          cp "target/${{ matrix.target }}/release/raqeebah-server" "dist/${name}/"
+          cp LICENSE README.md .env.example "dist/${name}/"
+          # The server does not apply migrations itself — deliberately, because
+          # that needs privileges it should not hold — so the schema travels
+          # beside it rather than assuming the operator has a checkout.
+          cp -R crates/server/migrations "dist/${name}/migrations"
+          tar -C dist -czf "dist/${name}.tar.gz" "${name}"
+          rm -rf "dist/${name}"
+
+      - uses: actions/upload-artifact@b4b15b8c7c6ac21ea08fcf65892d2ee8f75cf882
+        with:
+          name: server-${{ matrix.target }}
           path: dist/*
           if-no-files-found: error
 
   publish:
-    needs: build
+    needs: [version, build-cli, build-server]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ needs.version.outputs.tag }}
 
       - uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16
         with:
@@ -98,18 +194,32 @@ jobs:
           merge-multiple: true
 
       - name: Checksums
+        shell: bash
         run: |
           set -euo pipefail
+          # Without nullglob an absent pattern reaches sha256sum literally, and
+          # the whole release fails on an unhelpful "No such file" instead of
+          # saying that a leg produced nothing.
+          shopt -s nullglob
           cd dist
-          sha256sum ./*.tar.gz ./*.zip > SHA256SUMS
-          for f in ./*.tar.gz ./*.zip; do sha256sum "$f" > "$f.sha256"; done
+          archives=(./*.tar.gz ./*.zip)
+          if [ ${#archives[@]} -eq 0 ]; then
+            echo "no archives were produced" >&2
+            exit 1
+          fi
+          # The `./` prefix stays: install.sh reads SHA256SUMS with an optional
+          # `./` and a whole-name anchor, so both forms match but the anchor is
+          # what keeps `raqeebah-server-…` from being read as `raqeebah-…`.
+          sha256sum "${archives[@]}" > SHA256SUMS
+          for f in "${archives[@]}"; do sha256sum "$f" > "$f.sha256"; done
           cat SHA256SUMS
 
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.tag }}
         run: |
-          gh release create "${GITHUB_REF_NAME}" \
-            --title "${GITHUB_REF_NAME}" \
+          gh release create "$TAG" \
+            --title "$TAG" \
             --generate-notes \
             dist/*
