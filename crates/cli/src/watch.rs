@@ -451,11 +451,26 @@ fn stat(path: &Path) -> Option<(FileId, u64)> {
 
 #[cfg(windows)]
 fn stat(path: &Path) -> Option<(FileId, u64)> {
-    use std::os::windows::fs::MetadataExt;
-    let metadata = std::fs::metadata(path).ok()?;
-    let serial = metadata.volume_serial_number()? as u128;
-    let index = metadata.file_index()? as u128;
-    Some((FileId((serial << 64) | index), metadata.len()))
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
+    };
+
+    let file = std::fs::File::open(path).ok()?;
+    let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+
+    // SAFETY: the handle comes from a File held open across the call, so it is
+    // valid, and `info` is a correctly sized struct the call may write to.
+    let ok = unsafe { GetFileInformationByHandle(file.as_raw_handle() as _, &mut info) };
+    if ok == 0 {
+        return None;
+    }
+
+    let serial = info.dwVolumeSerialNumber as u128;
+    let index = ((info.nFileIndexHigh as u128) << 32) | info.nFileIndexLow as u128;
+    let len = ((info.nFileSizeHigh as u64) << 32) | info.nFileSizeLow as u64;
+
+    Some((FileId((serial << 64) | index), len))
 }
 
 #[cfg(not(any(unix, windows)))]
