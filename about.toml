@@ -1,0 +1,15 @@
+accepted = [
+    "MIT",
+    "Apache-2.0",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "Unicode-3.0",
+    "CDLA-Permissive-2.0",
+    "MPL-2.0",
+]
+
+# No license field in Cargo.toml as of 0.2.1. The project is MIT licensed ,however
+# (github.com/MinishLab/model2vec-rs).
+[model2vec-rs]
+accepted = ["MIT"]
