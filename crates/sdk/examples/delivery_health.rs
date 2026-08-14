@@ -126,9 +126,12 @@ impl Reporter for Printer {
         self.note(format!("this service's credentials were rejected: {e}"));
     }
 
-    /// A flush gave up before the buffer had drained. Also returned to the
-    /// caller as [`Error::FlushTimeout`]; it arrives here too because a flush
-    /// on the way out may have nobody left to return to.
+    /// The *sender thread* did not finish inside `shutdown`'s timeout.
+    ///
+    /// Not the same event as [`Error::FlushTimeout`], which is what you get
+    /// back when the buffer itself has not drained in time. That one is
+    /// returned to the caller and never arrives here; this one has nobody left
+    /// to return to, because the process is on its way out.
     fn flush_timeout(&self, timeout: Duration) {
         self.note(format!(
             "a {}ms flush timed out; unsent events stay buffered",

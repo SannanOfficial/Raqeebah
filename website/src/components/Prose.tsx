@@ -164,6 +164,14 @@ export function Aside({ children }: { children: ReactNode }) {
  *
  * The 3px rule above is the division, in the same language as the rest of the
  * site, and `.rq-doc-heading` keeps it a clear step below the page heading.
+ *
+ * Every section is identical, including the first. This once carried
+ * `first:border-t-0 first:pt-0` and produced a rule welded to the heading with
+ * no gap: Tailwind v4 emits its utilities inside a cascade layer, and `.rq-rule`
+ * is unlayered, so `border-t-0` lost to it — while `pt-0`, which had no
+ * unlayered rival, won. Half an override is worse than none. If a section ever
+ * does need to drop the rule, drop `rq-rule` itself rather than trying to
+ * cancel it with a utility.
  */
 export function Section({
   id,
@@ -175,10 +183,7 @@ export function Section({
   children: ReactNode;
 }) {
   return (
-    <section
-      aria-labelledby={`${id}-title`}
-      className="rq-rule mt-14 pt-8 first:mt-0 first:border-t-0 first:pt-0"
-    >
+    <section aria-labelledby={`${id}-title`} className="rq-rule mt-14 pt-8">
       <h2 id={`${id}-title`} className="rq-doc-heading">
         {title}
       </h2>

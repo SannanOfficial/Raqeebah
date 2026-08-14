@@ -104,10 +104,22 @@ the only reason the kinetic headline works.
 container, and it is `white-space: nowrap` — a headline broken mid-word reads
 as a bug, not a poster.
 
-**The specificity trap:** `.rq-*` classes set `font-size` and several set
-`color`, and they are defined after the Tailwind import — so an
-equal-specificity utility (`text-sm`, `text-ink`) loses to them silently. Pick
-the right class; do not layer.
+**The specificity trap, and it is worse than specificity:** `.rq-*` classes set
+`font-size`, and several set `color`, `display` or `border`. They are written
+outside any cascade layer, while Tailwind v4 emits every utility *inside* one —
+and an unlayered rule beats a layered one **whatever the specificity**. So it is
+not only `text-sm` and `text-ink` that lose silently; `first:border-t-0` loses
+too, despite carrying a pseudo-class the plain rule does not have.
+
+The failure mode this produces is the nasty one: a *partial* override. The docs
+`Section` once carried `first:border-t-0 first:pt-0` against `.rq-rule`. The
+`border-t-0` lost and the `pt-0` won — because padding had no unlayered rival —
+so the first section on every page rendered its rule welded to the heading with
+the gap stripped out. Half an override looks like a spacing bug and reads like
+nothing at all.
+
+Pick the right class; do not layer. To cancel an `.rq-*` declaration, remove the
+class rather than fighting it with a utility.
 
 ## Motion budget
 

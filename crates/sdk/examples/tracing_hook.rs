@@ -14,8 +14,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use raqeebah_sdk::Raqeebah;
-use tracing_subscriber::filter::filter_fn;
+use tracing_subscriber::filter::{LevelFilter, filter_fn};
 use tracing_subscriber::prelude::*;
+
+/// The target prefix this example's own events carry. A real application would
+/// list its own crates here.
+const APP: &str = "tracing_hook";
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -28,16 +32,24 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::registry()
         // The application's own output, untouched. The Raqeebah layer composes
         // beside it rather than replacing it.
-        .with(tracing_subscriber::fmt::layer())
-        .with(raqeebah.tracing_layer().with_filter(filter_fn(|meta| {
-            // Without this, the SDK's own diagnostics become events to deliver.
-            // `DefaultReporter` reports delivery trouble through `tracing`, so
-            // a server that is down produces a warning, which the layer would
-            // dutifully queue for the server that is down. It is bounded —
-            // `failing` fires once per episode, not per attempt — but the
-            // record is noise either way.
-            !meta.target().starts_with("raqeebah")
-        })))
+        .with(tracing_subscriber::fmt::layer().with_filter(LevelFilter::INFO))
+        // **Scope the Raqeebah layer to your own crates.** An allowlist, not a
+        // denylist, and the difference is not pedantic: an unfiltered layer
+        // captures every crate in the process, including the HTTP stack this
+        // SDK sends over. Those emit a TRACE line per chunk, each becomes an
+        // event to deliver, delivering it emits more TRACE lines, and the loop
+        // outruns the sender — this example was written with a denylist first
+        // and it timed out its own flush with two hundred events still queued.
+        //
+        // Excluding `raqeebah` alone would not have saved it either, though
+        // that part is also true: `DefaultReporter` reports delivery trouble
+        // through `tracing`, so a server that is down produces a warning the
+        // layer would dutifully queue for the server that is down.
+        .with(
+            raqeebah
+                .tracing_layer()
+                .with_filter(filter_fn(|meta| meta.target().starts_with(APP))),
+        )
         .init();
 
     // Fields become the event's metadata; `message` becomes its message. An

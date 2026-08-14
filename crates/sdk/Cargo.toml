@@ -17,7 +17,12 @@ serde_json = "1.0.151"
 tokio = { version = "1.53.1", features = ["sync", "time"] }
 uuid = { version = "1.24.0", features = ["v4", "serde"] }
 
-log = { version = "0.4", optional = true }
+# `std` is not one of `log`'s default features, and installing a logger needs
+# it: `log::set_boxed_logger` is gated behind it. Without this the `log` feature
+# builds on its own but the documented way to use it does not, which CI could
+# not see — `--all-features` pulls in `tracing-subscriber`, which turns on
+# `log/std` through feature unification and hides the gap.
+log = { version = "0.4", optional = true, features = ["std"] }
 tracing = { version = "0.1.44", optional = true }
 tracing-subscriber = { version = "0.3.23", optional = true }
 

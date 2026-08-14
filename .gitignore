@@ -19,3 +19,8 @@ sign.sh
 
 # Embedding model, downloaded rather than committed. See the README.
 /models/
+
+# The SDK's default buffer directory. `Config::new` puts unsent events in
+# `.raqeebah` beside the process, so running the examples from the repo root
+# creates one here.
+/.raqeebah/

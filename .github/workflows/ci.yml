@@ -64,6 +64,15 @@ jobs:
       # break for anyone who wants just `track()`.
       - run: cargo check -p raqeebah-sdk --all-targets
 
+      # And each hook alone, which `--all-features` structurally cannot cover:
+      # with everything on, one feature's dependencies can satisfy another's.
+      # That is not hypothetical — `log/std` is not a default feature, so
+      # `log::set_boxed_logger` did not compile under `--features log`, and the
+      # break was invisible because `--all-features` brings in
+      # `tracing-subscriber`, which enables `log/std` through unification.
+      - run: cargo check -p raqeebah-sdk --all-targets --no-default-features --features log
+      - run: cargo check -p raqeebah-sdk --all-targets --no-default-features --features tracing
+
       - name: Check the musl build
         env:
           CC_x86_64_unknown_linux_musl: musl-gcc
