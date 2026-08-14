@@ -1924,6 +1924,7 @@ dependencies = [
  "hex",
  "hmac",
  "libc",
+ "raqeebah-core",
  "rpassword",
  "rusqlite",
  "serde",
@@ -1932,6 +1933,37 @@ dependencies = [
  "thiserror",
  "toml",
  "ureq",
+ "uuid",
+]
+
+[[package]]
+name = "raqeebah-core"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "getrandom 0.4.3",
+ "hex",
+ "hmac",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.11.0",
+ "ureq",
+ "uuid",
+]
+
+[[package]]
+name = "raqeebah-sdk"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "futures-util",
+ "log",
+ "raqeebah-core",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
  "uuid",
 ]
 

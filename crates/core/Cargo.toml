@@ -1,0 +1,31 @@
+[package]
+name = "raqeebah-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Raqeebah's delivery machinery: durable buffering, batching, signing and transport"
+repository = "https://github.com/SannanOfficial/Raqeebah"
+
+# Blocking, deliberately. The CLI is dropped onto every host that runs a wrapped
+# job, and an async runtime is weight it has no use for — it spends its life
+# blocked on a child process. The SDK needs an async surface, but it gets one by
+# owning a thread and talking to it over a channel, which keeps tokio out of the
+# collector entirely.
+[dependencies]
+chrono = { version = "0.4.45", features = ["serde"] }
+getrandom = "0.4.3"
+hex = "0.4.3"
+# hmac and sha2 must match the server exactly. These are the RustCrypto
+# pre-release line (KeyInit, hybrid-array); an older pair would compute the
+# same HMAC but would double the crypto tree in the workspace lock. Now a
+# three-way invariant: this crate, the CLI through it, and crates/server.
+hmac = "0.13.0"
+rusqlite = { version = "0.37", features = ["bundled"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.151"
+sha2 = "0.11.0"
+ureq = { version = "3.1", default-features = false, features = [
+    "rustls",
+    "json",
+] }
+uuid = { version = "1.24.0", features = ["v4", "serde"] }

@@ -1,4 +1,4 @@
-use crate::error::{CliError, Result};
+use crate::error::{CoreError, Result};
 use crate::event::{Event, LOG};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::path::Path;
@@ -49,7 +49,7 @@ impl Buffer {
     /// senders against each other.
     pub fn open(dir: &Path, service_id: Uuid) -> Result<Self> {
         std::fs::create_dir_all(dir).map_err(|e| {
-            CliError::Buffer(format!(
+            CoreError::Buffer(format!(
                 "could not create the buffer directory {}: {e}",
                 dir.display()
             ))
@@ -57,17 +57,17 @@ impl Buffer {
 
         let path = dir.join(format!("{service_id}.db"));
         let conn = Connection::open(&path)
-            .map_err(|e| CliError::Buffer(format!("could not open {}: {e}", path.display())))?;
+            .map_err(|e| CoreError::Buffer(format!("could not open {}: {e}", path.display())))?;
 
         conn.pragma_update(None, "journal_mode", "WAL")
             .and_then(|_| conn.pragma_update(None, "synchronous", "NORMAL"))
             .and_then(|_| conn.pragma_update(None, "busy_timeout", 5000))
             .map_err(|e| {
-                CliError::Buffer(format!("could not configure {}: {e}", path.display()))
+                CoreError::Buffer(format!("could not configure {}: {e}", path.display()))
             })?;
 
         conn.execute_batch(SCHEMA)
-            .map_err(|e| CliError::Buffer(format!("could not prepare {}: {e}", path.display())))?;
+            .map_err(|e| CoreError::Buffer(format!("could not prepare {}: {e}", path.display())))?;
 
         Ok(Buffer {
             conn,
@@ -75,8 +75,13 @@ impl Buffer {
         })
     }
 
-    #[cfg(test)]
-    pub(crate) fn in_memory() -> Self {
+    /// A buffer with no file behind it.
+    ///
+    /// Public, and not test-only, because an application embedding the SDK may
+    /// not want a SQLite file appearing beside it. The cost is the whole point
+    /// of the durable buffer: unsent events die with the process. That has to
+    /// be a choice someone makes, never a default they stumble into.
+    pub fn in_memory() -> Self {
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(SCHEMA).unwrap();
         Buffer {
@@ -91,7 +96,7 @@ impl Buffer {
     /// unchanged — see `event::batch_body`.
     pub fn enqueue(&self, event: &Event) -> Result<()> {
         let payload = serde_json::to_string(event)
-            .map_err(|e| CliError::Buffer(format!("could not serialize an event: {e}")))?;
+            .map_err(|e| CoreError::Buffer(format!("could not serialize an event: {e}")))?;
 
         self.conn
             .execute(
@@ -99,7 +104,55 @@ impl Buffer {
                  VALUES (?1, ?2, ?3, ?4, unixepoch())",
                 params![event.run_id, event.status, payload, payload.len() as i64],
             )
-            .map_err(|e| CliError::Buffer(format!("could not buffer an event: {e}")))?;
+            .map_err(|e| CoreError::Buffer(format!("could not buffer an event: {e}")))?;
+
+        Ok(())
+    }
+
+    /// Persists several events in one transaction.
+    ///
+    /// The SDK's producers are async tasks that hand events to a thread, and a
+    /// caller is told its event is safe only once the row is committed. One
+    /// transaction per event would make that promise cost an fsync each; one
+    /// transaction per drained batch amortises it, and the whole batch either
+    /// lands or does not — which is what lets the failure be reported to every
+    /// waiting caller at once rather than to some of them.
+    ///
+    /// `mut` because a transaction borrows the connection exclusively.
+    pub fn enqueue_all(&mut self, events: &[Event]) -> Result<()> {
+        if events.is_empty() {
+            return Ok(());
+        }
+
+        let tx = self
+            .conn
+            .transaction()
+            .map_err(|e| CoreError::Buffer(format!("could not buffer events: {e}")))?;
+
+        {
+            let mut stmt = tx
+                .prepare(
+                    "INSERT INTO outbox (run_id, status, payload, byte_len, created_at) \
+                     VALUES (?1, ?2, ?3, ?4, unixepoch())",
+                )
+                .map_err(|e| CoreError::Buffer(format!("could not buffer events: {e}")))?;
+
+            for event in events {
+                let payload = serde_json::to_string(event)
+                    .map_err(|e| CoreError::Buffer(format!("could not serialize an event: {e}")))?;
+
+                stmt.execute(params![
+                    event.run_id,
+                    event.status,
+                    payload,
+                    payload.len() as i64
+                ])
+                .map_err(|e| CoreError::Buffer(format!("could not buffer an event: {e}")))?;
+            }
+        }
+
+        tx.commit()
+            .map_err(|e| CoreError::Buffer(format!("could not buffer events: {e}")))?;
 
         Ok(())
     }
@@ -116,7 +169,7 @@ impl Buffer {
         let tx = self
             .conn
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-            .map_err(|e| CliError::Buffer(format!("could not claim events: {e}")))?;
+            .map_err(|e| CoreError::Buffer(format!("could not claim events: {e}")))?;
 
         let rows: Vec<(i64, String)> = {
             let mut stmt = tx
@@ -126,21 +179,21 @@ impl Buffer {
                                     ORDER BY id LIMIT ?2) \
                   RETURNING id, payload",
                 )
-                .map_err(|e| CliError::Buffer(format!("could not claim events: {e}")))?;
+                .map_err(|e| CoreError::Buffer(format!("could not claim events: {e}")))?;
 
             let mapped = stmt
                 .query_map(params![self.token, limit as i64], |row| {
                     Ok((row.get(0)?, row.get(1)?))
                 })
-                .map_err(|e| CliError::Buffer(format!("could not claim events: {e}")))?;
+                .map_err(|e| CoreError::Buffer(format!("could not claim events: {e}")))?;
 
             mapped
                 .collect::<rusqlite::Result<Vec<_>>>()
-                .map_err(|e| CliError::Buffer(format!("could not claim events: {e}")))?
+                .map_err(|e| CoreError::Buffer(format!("could not claim events: {e}")))?
         };
 
         tx.commit()
-            .map_err(|e| CliError::Buffer(format!("could not claim events: {e}")))?;
+            .map_err(|e| CoreError::Buffer(format!("could not claim events: {e}")))?;
 
         let (ids, payloads) = rows.into_iter().unzip();
         Ok(Claimed { ids, payloads })
@@ -158,10 +211,10 @@ impl Buffer {
         let mut stmt = self
             .conn
             .prepare("DELETE FROM outbox WHERE id = ?1")
-            .map_err(|e| CliError::Buffer(format!("could not clear delivered events: {e}")))?;
+            .map_err(|e| CoreError::Buffer(format!("could not clear delivered events: {e}")))?;
         for id in ids {
             stmt.execute(params![id])
-                .map_err(|e| CliError::Buffer(format!("could not clear delivered events: {e}")))?;
+                .map_err(|e| CoreError::Buffer(format!("could not clear delivered events: {e}")))?;
         }
         Ok(())
     }
@@ -177,10 +230,10 @@ impl Buffer {
                 "UPDATE outbox SET claimed_by = NULL, claimed_at = NULL, attempts = attempts + 1 \
                   WHERE id = ?1",
             )
-            .map_err(|e| CliError::Buffer(format!("could not release events: {e}")))?;
+            .map_err(|e| CoreError::Buffer(format!("could not release events: {e}")))?;
         for id in ids {
             stmt.execute(params![id])
-                .map_err(|e| CliError::Buffer(format!("could not release events: {e}")))?;
+                .map_err(|e| CoreError::Buffer(format!("could not release events: {e}")))?;
         }
         Ok(())
     }
@@ -195,7 +248,7 @@ impl Buffer {
                 "UPDATE outbox SET claimed_by = NULL, claimed_at = NULL WHERE claimed_by = ?1",
                 params![self.token],
             )
-            .map_err(|e| CliError::Buffer(format!("could not release events: {e}")))?;
+            .map_err(|e| CoreError::Buffer(format!("could not release events: {e}")))?;
         Ok(())
     }
 
@@ -214,7 +267,7 @@ impl Buffer {
                   WHERE claimed_at IS NOT NULL AND claimed_at < unixepoch() - ?1",
                 params![LEASE_SECONDS],
             )
-            .map_err(|e| CliError::Buffer(format!("could not reclaim stale events: {e}")))?;
+            .map_err(|e| CoreError::Buffer(format!("could not reclaim stale events: {e}")))?;
         Ok(n)
     }
 
@@ -231,7 +284,7 @@ impl Buffer {
                 "DELETE FROM outbox WHERE created_at < unixepoch() - ?1",
                 params![MAX_AGE_SECONDS],
             )
-            .map_err(|e| CliError::Buffer(format!("could not evict expired events: {e}")))?
+            .map_err(|e| CoreError::Buffer(format!("could not evict expired events: {e}")))?
             as u64;
 
         dropped += self.trim_to_bounds()?;
@@ -256,7 +309,7 @@ impl Buffer {
                 [],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
-            .map_err(|e| CliError::Buffer(format!("could not measure the buffer: {e}")))?;
+            .map_err(|e| CoreError::Buffer(format!("could not measure the buffer: {e}")))?;
 
         if rows <= MAX_ROWS && bytes <= MAX_BYTES {
             return Ok(0);
@@ -280,7 +333,7 @@ impl Buffer {
                  )",
                 params![LOG, over_rows, MAX_BYTES],
             )
-            .map_err(|e| CliError::Buffer(format!("could not trim the buffer: {e}")))?;
+            .map_err(|e| CoreError::Buffer(format!("could not trim the buffer: {e}")))?;
 
         Ok(n as u64)
     }
@@ -288,7 +341,7 @@ impl Buffer {
     pub fn pending(&self) -> Result<i64> {
         self.conn
             .query_row("SELECT count(*) FROM outbox", [], |row| row.get(0))
-            .map_err(|e| CliError::Buffer(format!("could not measure the buffer: {e}")))
+            .map_err(|e| CoreError::Buffer(format!("could not measure the buffer: {e}")))
     }
 
     pub fn dropped_events(&self) -> Result<u64> {
@@ -300,7 +353,7 @@ impl Buffer {
                 |row| row.get(0),
             )
             .optional()
-            .map_err(|e| CliError::Buffer(format!("could not read the buffer counters: {e}")))?;
+            .map_err(|e| CoreError::Buffer(format!("could not read the buffer counters: {e}")))?;
 
         Ok(raw.and_then(|v| v.parse().ok()).unwrap_or(0))
     }
@@ -313,7 +366,7 @@ impl Buffer {
                      CAST(value AS INTEGER) + CAST(excluded.value AS INTEGER) AS TEXT)",
                 params![DROPPED_EVENTS, n.to_string()],
             )
-            .map_err(|e| CliError::Buffer(format!("could not record dropped events: {e}")))?;
+            .map_err(|e| CoreError::Buffer(format!("could not record dropped events: {e}")))?;
         Ok(())
     }
 
@@ -323,7 +376,7 @@ impl Buffer {
                 r.get(0)
             })
             .optional()
-            .map_err(|e| CliError::Buffer(format!("could not read buffer state: {e}")))
+            .map_err(|e| CoreError::Buffer(format!("could not read buffer state: {e}")))
     }
 
     pub fn set_meta(&self, key: &str, value: &str) -> Result<()> {
@@ -333,7 +386,7 @@ impl Buffer {
                  ON CONFLICT (key) DO UPDATE SET value = excluded.value",
                 params![key, value],
             )
-            .map_err(|e| CliError::Buffer(format!("could not record buffer state: {e}")))?;
+            .map_err(|e| CoreError::Buffer(format!("could not record buffer state: {e}")))?;
         Ok(())
     }
 }
@@ -372,7 +425,7 @@ mod tests {
     use serde_json::json;
 
     fn log_event(run: &str, n: u64) -> Event {
-        Event::lifecycle(run, n, LOG, json!({}))
+        Event::lifecycle("cli", run, n, LOG, json!({}))
     }
 
     fn insert_aged(buffer: &Buffer, status: &str, age_seconds: i64, byte_len: i64) {
@@ -540,7 +593,7 @@ mod tests {
     #[test]
     fn claiming_returns_the_payload_exactly_as_stored() {
         let mut buffer = Buffer::in_memory();
-        let event = Event::lifecycle("run-1", 0, INIT, json!({"pid": 9}));
+        let event = Event::lifecycle("cli", "run-1", 0, INIT, json!({"pid": 9}));
         let expected = serde_json::to_string(&event).unwrap();
         buffer.enqueue(&event).unwrap();
 

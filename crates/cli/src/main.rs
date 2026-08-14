@@ -4,7 +4,6 @@
 //! send it, sign every request the way `crates/server/src/auth.rs` verifies it,
 //! and never let a monitoring failure change what the wrapped work does.
 
-mod buffer;
 mod cli;
 mod config;
 mod credentials;
@@ -12,11 +11,9 @@ mod error;
 mod event;
 mod init;
 mod lines;
+mod reporter;
 mod run;
-mod sender;
 mod signals;
-mod signing;
-mod transport;
 mod watch;
 
 use clap::Parser;

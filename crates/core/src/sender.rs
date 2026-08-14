@@ -1,5 +1,5 @@
 use crate::buffer::Buffer;
-use crate::error::{CliError, Disposition, Result, ServerError, classify};
+use crate::error::{CoreError, Disposition, Result, ServerError, classify};
 use crate::event::{self, MAX_BATCH_BYTES, MAX_BATCH_EVENTS};
 use crate::transport::{Credential, Transport};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -20,12 +20,39 @@ const RECOVERY_QUIET: Duration = Duration::from_secs(5);
 const BASE_BACKOFF: Duration = Duration::from_millis(500);
 const MAX_BACKOFF: Duration = Duration::from_secs(60);
 
+/// Where the sender's diagnostics go.
+///
+/// The sender learns things nobody asked it about — that the server is
+/// unreachable, that a credential was refused, that an event was dropped — and
+/// they have to reach a human somehow. The CLI owns its terminal and prints
+/// them. A library embedded in someone else's process owns nothing, and
+/// printing there would be writing over output that is not its to write on. So
+/// the destination is the caller's to decide.
+///
+/// Every method takes `&self`: this is called from the sender thread while the
+/// producer runs, and must not need a lock the producer might hold.
+pub trait Reporter: Send + Sync + 'static {
+    /// The buffer could not be read or written. The sender stops after this.
+    fn buffer_failed(&self, message: &str);
+    /// One event the server will never accept, dropped so the queue can move.
+    fn discarded(&self, e: &ServerError);
+    /// Delivery has started failing. Called once per episode, not per attempt.
+    fn failing(&self, trouble: Trouble, message: &str);
+    /// Delivery is working again, after a quiet period.
+    fn recovered(&self);
+    /// The credential was refused. Nothing further will be sent.
+    fn fatal(&self, e: &ServerError);
+    /// A flush gave up before the buffer had drained.
+    fn flush_timeout(&self, timeout: Duration);
+}
+
 /// Shared between the sender thread and whoever is producing events.
 pub struct SenderHandle {
     /// Set when the child has exited and the buffer should be drained.
     pub flushing: Arc<AtomicBool>,
     /// Set when the sender has given up on a credential the server rejected.
     pub stopped: Arc<AtomicBool>,
+    reporter: Arc<dyn Reporter>,
     handle: Option<std::thread::JoinHandle<()>>,
 }
 
@@ -53,11 +80,7 @@ impl SenderHandle {
             if Instant::now() >= deadline {
                 // Leaving the thread detached is correct here: it is blocked in
                 // a bounded HTTP call, and the process is about to exit.
-                eprintln!(
-                    "raqeebah: {}s flush timeout reached; unsent events stay buffered \
-                     for the next run.",
-                    timeout.as_secs()
-                );
+                self.reporter.flush_timeout(timeout);
                 return;
             }
             std::thread::sleep(Duration::from_millis(10));
@@ -78,6 +101,7 @@ pub fn spawn(
     buffer: Arc<Mutex<Buffer>>,
     transport: Transport,
     credential: Credential,
+    reporter: Arc<dyn Reporter>,
 ) -> SenderHandle {
     let flushing = Arc::new(AtomicBool::new(false));
     let stopped = Arc::new(AtomicBool::new(false));
@@ -85,11 +109,13 @@ pub fn spawn(
     let handle = std::thread::spawn({
         let flushing = flushing.clone();
         let stopped = stopped.clone();
+        let reporter = reporter.clone();
         move || {
             let mut sender = Sender {
                 buffer,
                 transport,
                 credential,
+                reporter,
                 attempt: 0,
                 was_failing: false,
                 last_trouble: None,
@@ -101,6 +127,7 @@ pub fn spawn(
     SenderHandle {
         flushing,
         stopped,
+        reporter,
         handle: Some(handle),
     }
 }
@@ -109,13 +136,17 @@ struct Sender {
     buffer: Arc<Mutex<Buffer>>,
     transport: Transport,
     credential: Credential,
+    reporter: Arc<dyn Reporter>,
     attempt: u32,
     was_failing: bool,
     last_trouble: Option<Instant>,
 }
 
-#[derive(Clone, Copy)]
-enum Trouble {
+/// Which kind of trouble delivery is in. The two read very differently to
+/// whoever is watching: one means the server is refusing to keep up, the other
+/// means it is not answering at all.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Trouble {
     Throttled,
     Unreachable,
 }
@@ -128,7 +159,7 @@ impl Sender {
             let claimed = match self.claim() {
                 Ok(claimed) => claimed,
                 Err(e) => {
-                    eprintln!("raqeebah: {e}");
+                    self.reporter.buffer_failed(&e.to_string());
                     stopped.store(true, Ordering::SeqCst);
                     return;
                 }
@@ -149,7 +180,7 @@ impl Sender {
                 }
                 Err(Fatal(e)) => {
                     self.release(&claimed.ids);
-                    report_fatal(&e);
+                    self.reporter.fatal(&e);
                     stopped.store(true, Ordering::SeqCst);
                     return;
                 }
@@ -272,7 +303,7 @@ impl BatchSink for Sender {
                 }
                 Attempt::Delivered
             }
-            Err(CliError::Server(e)) => match classify(e.status, &e.code) {
+            Err(CoreError::Server(e)) => match classify(e.status, &e.code) {
                 Disposition::Fatal => Attempt::Fatal(e),
                 Disposition::Retry => Attempt::Transient(e.to_string()),
                 Disposition::Malformed => Attempt::Malformed(e),
@@ -291,7 +322,7 @@ impl BatchSink for Sender {
             let _ = buffer.ack(&[id]);
             let _ = buffer.add_dropped(1);
         }
-        eprintln!("raqeebah: the server rejected one event and it was dropped: {e}");
+        self.reporter.discarded(e);
     }
 }
 
@@ -312,15 +343,7 @@ impl Sender {
         }
         self.was_failing = true;
 
-        match trouble {
-            Trouble::Throttled => eprintln!(
-                "raqeebah: the server is rate limiting this service ({message}); \
-                 events are being buffered and will be delivered as it allows."
-            ),
-            Trouble::Unreachable => eprintln!(
-                "raqeebah: cannot reach the server ({message}); events are being buffered."
-            ),
-        }
+        self.reporter.failing(trouble, message);
     }
 
     fn recovered(&mut self) {
@@ -335,7 +358,7 @@ impl Sender {
         }
         self.was_failing = false;
         self.last_trouble = None;
-        eprintln!("raqeebah: buffered events are being delivered again.");
+        self.reporter.recovered();
     }
 
     /// Waits before the next attempt.
@@ -378,15 +401,6 @@ enum SendError {
 }
 use SendError::{Fatal, Throttled, Transient};
 
-fn report_fatal(e: &ServerError) {
-    eprintln!(
-        "raqeebah: the server rejected this service's credentials ({e}).\n\
-         \x20 Nothing further will be sent, and the buffered events are kept.\n\
-         \x20 Re-register the service in the dashboard and run \
-         `raqeebah init service <project> <process> --service-id <SERVICE_ID>`."
-    );
-}
-
 fn delay_for(attempt: u32) -> Duration {
     BASE_BACKOFF
         .saturating_mul(1u32.checked_shl(attempt.min(31)).unwrap_or(u32::MAX))
@@ -412,6 +426,28 @@ fn jitter(delay: Duration) -> Duration {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::AtomicUsize;
+
+    /// Counts what the sender reported, so the once-per-episode rule can be
+    /// asserted rather than assumed.
+    #[derive(Default)]
+    struct Recording {
+        failing: AtomicUsize,
+        recovered: AtomicUsize,
+    }
+
+    impl Reporter for Recording {
+        fn buffer_failed(&self, _: &str) {}
+        fn discarded(&self, _: &ServerError) {}
+        fn failing(&self, _: Trouble, _: &str) {
+            self.failing.fetch_add(1, Ordering::SeqCst);
+        }
+        fn recovered(&self) {
+            self.recovered.fetch_add(1, Ordering::SeqCst);
+        }
+        fn fatal(&self, _: &ServerError) {}
+        fn flush_timeout(&self, _: Duration) {}
+    }
 
     #[test]
     fn backoff_grows_and_stops_growing() {
@@ -452,6 +488,10 @@ mod tests {
     }
 
     fn test_sender() -> Sender {
+        sender_reporting(Arc::new(Recording::default()))
+    }
+
+    fn sender_reporting(reporter: Arc<dyn Reporter>) -> Sender {
         Sender {
             buffer: Arc::new(Mutex::new(Buffer::in_memory())),
             transport: Transport::new("http://127.0.0.1:1"),
@@ -459,10 +499,41 @@ mod tests {
                 service_id: uuid::Uuid::nil(),
                 hmac_key: String::new(),
             },
+            reporter,
             attempt: 0,
             was_failing: false,
             last_trouble: None,
         }
+    }
+
+    /// One line when it starts failing, one when it recovers — never one per
+    /// attempt. This used to be enforced by the `eprintln!` calls sitting
+    /// behind the same `was_failing` check; now that the destination is the
+    /// caller's, the rule needs a test of its own or a future reporter would
+    /// be handed the flood this exists to prevent.
+    #[test]
+    fn trouble_is_reported_once_per_episode_not_once_per_attempt() {
+        let recording = Arc::new(Recording::default());
+        let mut sender = sender_reporting(recording.clone());
+
+        for _ in 0..10 {
+            sender.failing(Trouble::Unreachable, "connection refused");
+        }
+        assert_eq!(recording.failing.load(Ordering::SeqCst), 1);
+
+        // Recovery is held back until the trouble has been quiet for a while,
+        // which is what stops a throttled sender alternating refusal and
+        // success from announcing itself many times a second.
+        sender.recovered();
+        assert_eq!(recording.recovered.load(Ordering::SeqCst), 0);
+
+        sender.last_trouble = Some(Instant::now() - RECOVERY_QUIET - Duration::from_secs(1));
+        sender.recovered();
+        assert_eq!(recording.recovered.load(Ordering::SeqCst), 1);
+
+        // And a second call with nothing having gone wrong says nothing.
+        sender.recovered();
+        assert_eq!(recording.recovered.load(Ordering::SeqCst), 1);
     }
 
     /// A drain must still pace itself.

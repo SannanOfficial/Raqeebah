@@ -1,0 +1,32 @@
+[package]
+name = "raqeebah-sdk"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Send events to Raqeebah from inside your application: trackers around functions, and logging hooks"
+repository = "https://github.com/SannanOfficial/Raqeebah"
+
+[dependencies]
+raqeebah-core = { path = "../core" }
+chrono = { version = "0.4.45", features = ["serde"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+serde_json = "1.0.151"
+# `sync` and `time` only. The delivery machinery is blocking and runs on threads
+# this crate owns, so no runtime is driven here — these are the channels the
+# async surface is built from, and they work on any executor.
+tokio = { version = "1.53.1", features = ["sync", "time"] }
+uuid = { version = "1.24.0", features = ["v4", "serde"] }
+
+log = { version = "0.4", optional = true }
+tracing = { version = "0.1.44", optional = true }
+tracing-subscriber = { version = "0.3.23", optional = true }
+
+[features]
+default = []
+# A `tracing_subscriber::Layer` that captures every event through it.
+tracing = ["dep:tracing", "dep:tracing-subscriber"]
+# A `log::Log` implementation, for applications on the older facade.
+log = ["dep:log"]
+
+[dev-dependencies]
+tokio = { version = "1.53.1", features = ["macros", "rt-multi-thread", "time"] }

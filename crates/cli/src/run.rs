@@ -1,12 +1,12 @@
-use crate::buffer::Buffer;
 use crate::cli::Run;
 use crate::config;
 use crate::error::{CliError, EXIT_NOT_EXECUTABLE, EXIT_NOT_FOUND, Result};
-use crate::event::{Event, FINISHED, INIT, SUCCESS};
+use crate::event::{self, Event, FINISHED, INIT, SUCCESS};
 use crate::lines::Splitter;
-use crate::sender;
 use crate::signals;
-use crate::transport::{Credential, Transport};
+use raqeebah_core::buffer::Buffer;
+use raqeebah_core::sender;
+use raqeebah_core::transport::{Credential, Transport};
 use serde_json::{Value, json};
 use std::io::{Read, Write};
 use std::process::{Command, Stdio};
@@ -68,7 +68,7 @@ pub fn execute(args: Run) -> Result<i32> {
     enqueue(
         &buffer,
         &sequence,
-        Event::lifecycle(&run_id, next(&sequence), INIT, init_metadata(&args.command)),
+        event::lifecycle(&run_id, next(&sequence), INIT, init_metadata(&args.command)),
     );
 
     let sender = sender::spawn(
@@ -78,6 +78,7 @@ pub fn execute(args: Run) -> Result<i32> {
             service_id: credentials.service_id,
             hmac_key: credentials.hmac_key(),
         },
+        std::sync::Arc::new(crate::reporter::Stderr),
     );
 
     let interrupted = signals::install();
@@ -101,7 +102,7 @@ pub fn execute(args: Run) -> Result<i32> {
             enqueue(
                 &buffer,
                 &sequence,
-                Event::lifecycle(
+                event::lifecycle(
                     &run_id,
                     next(&sequence),
                     FINISHED,
@@ -176,7 +177,7 @@ pub fn execute(args: Run) -> Result<i32> {
     enqueue(
         &buffer,
         &sequence,
-        Event::lifecycle(
+        event::lifecycle(
             &run_id,
             next(&sequence),
             status_name,
@@ -253,7 +254,7 @@ fn pump<R: Read + Send + 'static>(
                 enqueue(
                     &buffer,
                     &sequence,
-                    Event::from_line(&run_id, next(&sequence), line),
+                    event::from_line(&run_id, next(&sequence), line),
                 );
             }
         }
@@ -262,7 +263,7 @@ fn pump<R: Read + Send + 'static>(
             enqueue(
                 &buffer,
                 &sequence,
-                Event::from_line(&run_id, next(&sequence), line),
+                event::from_line(&run_id, next(&sequence), line),
             );
         }
     })

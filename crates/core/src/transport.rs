@@ -1,4 +1,4 @@
-use crate::error::{CliError, Result, ServerError};
+use crate::error::{CoreError, Result, ServerError};
 use crate::signing;
 use serde::de::DeserializeOwned;
 use std::time::Duration;
@@ -80,12 +80,12 @@ impl Transport {
         match self.read::<serde_json::Value>(response) {
             // A 200 from an endpoint that requires a session means whatever is
             // at this URL is not a Raqeebah server.
-            Ok(_) => Err(CliError::Transport(format!(
+            Ok(_) => Err(CoreError::Transport(format!(
                 "{}{path} answered without asking for authentication, \
                  so this does not look like a Raqeebah server.",
                 self.base_url
             ))),
-            Err(CliError::Server(e)) => Ok(e),
+            Err(CoreError::Server(e)) => Ok(e),
             Err(other) => Err(other),
         }
     }
@@ -96,21 +96,21 @@ impl Transport {
     ) -> Result<T> {
         // With `http_status_as_error` off, an `Err` here is a genuine transport
         // failure — DNS, refused connection, TLS, timeout — and never a status.
-        let mut response = response.map_err(|e| CliError::Transport(e.to_string()))?;
+        let mut response = response.map_err(|e| CoreError::Transport(e.to_string()))?;
 
         let status = response.status().as_u16();
         let body = response
             .body_mut()
             .read_to_string()
-            .map_err(|e| CliError::Transport(format!("could not read the response body: {e}")))?;
+            .map_err(|e| CoreError::Transport(format!("could not read the response body: {e}")))?;
 
         if (200..300).contains(&status) {
             return serde_json::from_str(&body).map_err(|e| {
-                CliError::Transport(format!("could not parse the server's response: {e}"))
+                CoreError::Transport(format!("could not parse the server's response: {e}"))
             });
         }
 
-        Err(CliError::Server(parse_error(status, &body)))
+        Err(CoreError::Server(parse_error(status, &body)))
     }
 }
 

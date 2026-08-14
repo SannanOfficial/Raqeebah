@@ -2,8 +2,8 @@ use crate::cli::{InitServer, InitService};
 use crate::config::{self, Server};
 use crate::credentials::{ServiceCredentials, validate_key_shape};
 use crate::error::{CliError, Result};
-use crate::transport::{Credential, Transport};
 use chrono::Utc;
+use raqeebah_core::transport::{Credential, Transport};
 use serde::Deserialize;
 use std::io::{BufRead, IsTerminal, Write};
 use uuid::Uuid;
@@ -87,7 +87,7 @@ pub fn service(args: InitService) -> Result<()> {
     // invisible for the lifetime of the service.
     let credential = Credential {
         service_id,
-        hmac_key: crate::signing::hmac_key(&api_key),
+        hmac_key: raqeebah_core::signing::hmac_key(&api_key),
     };
 
     let whoami: Whoami = Transport::new(&url).post_signed(WHOAMI_PATH, &credential, b"{}")?;

@@ -7,6 +7,7 @@ description = "Raqeebah CLI: wrap a process or tail a file into a tamper-evident
 repository = "https://github.com/SannanOfficial/Raqeebah"
 
 [dependencies]
+raqeebah-core = { path = "../core" }
 chrono = { version = "0.4.45", features = ["serde"] }
 clap = { version = "4.6", default-features = false, features = [
     "std",

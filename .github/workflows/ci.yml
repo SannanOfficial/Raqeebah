@@ -51,8 +51,18 @@ jobs:
 
       - run: cargo test --workspace
 
+      # The collector and the code it shares with the SDK are held to
+      # deny-warnings; both are dropped onto other people's hosts and into
+      # other people's processes.
       - run: cargo clippy -p raqeebah --all-targets -- -D warnings
+      - run: cargo clippy -p raqeebah-core --all-targets -- -D warnings
+      - run: cargo clippy -p raqeebah-sdk --all-targets --all-features -- -D warnings
       - run: cargo clippy -p server --all-targets
+
+      # The SDK's hooks are feature-gated, so the default build has to be
+      # checked too — a `cfg` that only compiles with every feature on is a
+      # break for anyone who wants just `track()`.
+      - run: cargo check -p raqeebah-sdk --all-targets
 
       - name: Check the musl build
         env:

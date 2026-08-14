@@ -1,3 +1,4 @@
+use raqeebah_core::CoreError;
 use std::fmt;
 use std::path::PathBuf;
 
@@ -33,10 +34,12 @@ pub enum CliError {
     },
     Config(String),
     Io(std::io::Error),
-    Buffer(String),
-    Server(ServerError),
-    Transport(String),
     Usage(String),
+    /// Something went wrong in the delivery machinery — the buffer, the
+    /// transport, or the server's answer. Carried rather than flattened so the
+    /// CLI keeps one error type at its boundary without restating what
+    /// `raqeebah-core` already says well.
+    Core(CoreError),
 }
 
 impl fmt::Display for CliError {
@@ -82,10 +85,8 @@ impl fmt::Display for CliError {
             } => write!(f, "could not run '{program}': {source}"),
             CliError::Config(m) => write!(f, "{m}"),
             CliError::Io(e) => write!(f, "{e}"),
-            CliError::Buffer(m) => write!(f, "{m}"),
-            CliError::Server(e) => write!(f, "{e}"),
-            CliError::Transport(m) => write!(f, "{m}"),
             CliError::Usage(m) => write!(f, "{m}"),
+            CliError::Core(e) => write!(f, "{e}"),
         }
     }
 }
@@ -98,9 +99,13 @@ impl From<std::io::Error> for CliError {
     }
 }
 
-impl From<ServerError> for CliError {
-    fn from(e: ServerError) -> Self {
-        CliError::Server(e)
+/// The bridge that keeps every existing `?` working. Core's functions return
+/// `raqeebah_core::Result`, and the CLI's return `Result`; without this, the
+/// extraction would have meant touching every call site in `run.rs`, `watch.rs`
+/// and `init.rs`.
+impl From<CoreError> for CliError {
+    fn from(e: CoreError) -> Self {
+        CliError::Core(e)
     }
 }
 
@@ -120,114 +125,9 @@ impl CliError {
 
 pub type Result<T> = std::result::Result<T, CliError>;
 
-/// The server's error envelope: `{"error": "<code>", "message": "<text>"}`.
-///
-/// `code` is kept as a string rather than an enum. An unrecognised code from a
-/// newer server should classify as retryable and be reported verbatim, not
-/// fail to parse.
-#[derive(Debug, Clone)]
-pub struct ServerError {
-    pub status: u16,
-    pub code: String,
-    pub message: String,
-}
-
-impl fmt::Display for ServerError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{} ({}): {}", self.code, self.status, self.message)
-    }
-}
-
-impl std::error::Error for ServerError {}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Disposition {
-    /// Try again later. The events stay in the buffer.
-    Retry,
-    /// Stop sending. Retrying cannot help, and the credential needs a human.
-    Fatal,
-    /// The server refused this batch's *content*. Retrying it unchanged would
-    /// fail identically and block everything behind it, so it gets bisected
-    /// down to the offending event.
-    Malformed,
-}
-
-/// How the sender should treat a server response.
-///
-/// The three wrong answers this exists to prevent: retrying a bad signature
-/// forever, dropping events because the database was briefly down, and letting
-/// one malformed event wedge the queue permanently.
-pub fn classify(status: u16, code: &str) -> Disposition {
-    match code {
-        // A credential problem. No amount of waiting fixes a wrong key, and
-        // retrying a rejected signature just burns the buffer's lifetime.
-        "invalid_api_key" | "bad_signature" | "service_revoked" | "unauthenticated"
-        | "forbidden" | "not_found" => Disposition::Fatal,
-
-        // The clock, not the credential. Worth one re-signed attempt — and
-        // worth continuing after that, because NTP may well fix it while the
-        // events sit in the buffer.
-        "stale_timestamp" => Disposition::Retry,
-
-        // The server meters ingestion per service, so this is now an ordinary
-        // answer rather than an exotic one: it means "too fast", not "wrong".
-        // Retrying is what keeps a throttled sender lossless — the events stay
-        // buffered and go out once the bucket refills. The response carries a
-        // `Retry-After`, which this does not yet read; the backoff below is
-        // already jittered and capped at a minute, so honouring the header
-        // would be a refinement rather than a fix.
-        "rate_limited" => Disposition::Retry,
-
-        "bad_request" => Disposition::Malformed,
-
-        _ if (500..600).contains(&status) => Disposition::Retry,
-
-        // An unparseable or unfamiliar response. A proxy error page reads like
-        // this, and those are transient.
-        _ => Disposition::Retry,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn credential_failures_are_fatal() {
-        for code in [
-            "invalid_api_key",
-            "bad_signature",
-            "service_revoked",
-            "unauthenticated",
-            "forbidden",
-            "not_found",
-        ] {
-            assert_eq!(
-                classify(401, code),
-                Disposition::Fatal,
-                "{code} must not be retried forever"
-            );
-        }
-    }
-
-    #[test]
-    fn transient_failures_retry() {
-        assert_eq!(classify(429, "rate_limited"), Disposition::Retry);
-        assert_eq!(classify(401, "stale_timestamp"), Disposition::Retry);
-        assert_eq!(classify(500, "internal_error"), Disposition::Retry);
-        assert_eq!(classify(502, ""), Disposition::Retry);
-        assert_eq!(
-            classify(503, "unrecognised_future_code"),
-            Disposition::Retry
-        );
-    }
-
-    #[test]
-    fn bad_request_is_malformed_not_fatal_or_retryable() {
-        // Retrying wedges the queue; treating it as fatal discards a whole
-        // buffer over one oversized line. Neither is right.
-        assert_eq!(classify(400, "bad_request"), Disposition::Malformed);
-    }
 
     #[test]
     fn the_not_configured_message_names_the_command_that_fixes_it() {

@@ -16,9 +16,24 @@ Raqeebah is a self-hosted platform made for the collective monitoring and manage
     raqeebah watch [project name] [process name] file.txt
     ```
     Also foreground, and long-lived by nature — run it under systemd or a supervisor if you want it to survive a logout. It follows the file through rotation and truncation, starts from the end of the file rather than replaying its history (`--from-start` if you want that), and remembers where it had reached, so lines written while it was stopped are still picked up when it starts again.
-3. **Raqeebah SDK:** For when you want to send from inside the program rather than watch it from outside. The Rust, Python and Node.js SDKs do two things:
+3. **Raqeebah SDK:** For when you want to send from inside the program rather than watch it from outside. The SDKs do two things:
     - **Trackers** around specified functions, recording initiation, execution, and success or failure. Unlike the CLI, an SDK knows what it is measuring, so it can assert `success` or `failure` outright.
-    - **Logging hooks** attached once at startup to your existing setup (Python's `logging`, Node's `winston`/`pino`). After that every call through that logger is captured and tagged with its source, with nothing else to change.
+    - **Logging hooks** attached once at startup to your existing setup (Rust's `tracing` or `log`, Python's `logging`, Node's `winston`/`pino`). After that every call through that logger is captured and tagged with its source, with nothing else to change.
+
+    **The Rust SDK is the one that exists so far** — `crates/sdk`, async, built on the same buffer and sender the CLI uses. Python and Node.js are still to come.
+
+    ```rust
+    let raqeebah = Raqeebah::connect(
+        Config::new(server, service_id, api_key)
+            .buffer(Buffering::Durable("/var/lib/myapp/raqeebah".into())),
+    ).await?;
+
+    raqeebah.track("nightly-report", async { generate_report().await }).await?;
+
+    raqeebah.shutdown(Duration::from_secs(5)).await?;
+    ```
+
+    `track` returns your future's own `Result` untouched, and re-raises a panic after recording it — Raqeebah watches the work rather than taking part in it. The shutdown is not optional: `Drop` cannot flush, because there is no async in `Drop`, so without it whatever is still buffered waits for the next start.
 
 ### What Raqeebah Currently Does Not Track:
 1. Remote file changes

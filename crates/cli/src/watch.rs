@@ -1,12 +1,12 @@
-use crate::buffer::Buffer;
 use crate::cli::Watch;
 use crate::config;
 use crate::error::{CliError, Result};
-use crate::event::{Event, FINISHED, INIT};
+use crate::event::{self, Event, FINISHED, INIT};
 use crate::lines::Splitter;
-use crate::sender;
 use crate::signals;
-use crate::transport::{Credential, Transport};
+use raqeebah_core::buffer::Buffer;
+use raqeebah_core::sender;
+use raqeebah_core::transport::{Credential, Transport};
 use serde_json::json;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
@@ -114,7 +114,7 @@ pub fn execute(args: Watch) -> Result<i32> {
 
     enqueue(
         &buffer,
-        Event::lifecycle(
+        event::lifecycle(
             &run_id,
             next(&sequence),
             INIT,
@@ -133,6 +133,7 @@ pub fn execute(args: Watch) -> Result<i32> {
             service_id: credentials.service_id,
             hmac_key: credentials.hmac_key(),
         },
+        std::sync::Arc::new(crate::reporter::Stderr),
     );
 
     let interrupted = signals::install();
@@ -155,7 +156,7 @@ pub fn execute(args: Watch) -> Result<i32> {
     // as `open` — "no terminal event" — which is exactly right.
     enqueue(
         &buffer,
-        Event::lifecycle(
+        event::lifecycle(
             &run_id,
             next(&sequence),
             FINISHED,
@@ -331,7 +332,7 @@ impl Tail {
             self.position += n as u64;
 
             for line in self.splitter.feed(&chunk[..n]) {
-                enqueue(buffer, Event::from_line(run_id, next(sequence), line));
+                enqueue(buffer, event::from_line(run_id, next(sequence), line));
                 lines += 1;
             }
         }
@@ -354,7 +355,7 @@ impl Tail {
         self.file = None;
         match self.splitter.finish() {
             Some(line) => {
-                enqueue(buffer, Event::from_line(run_id, next(sequence), line));
+                enqueue(buffer, event::from_line(run_id, next(sequence), line));
                 1
             }
             None => 0,
