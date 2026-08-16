@@ -1,4 +1,7 @@
 # Raqeebah: An Open Source Logs Monitoring Platform
+
+[![Support Raqeebah on Patreon](https://img.shields.io/badge/Patreon-Support%20Raqeebah-F96854?style=flat&logo=patreon&logoColor=white)](https://www.patreon.com/SannanOfficial)
+
 Raqeebah is a self-hosted platform made for the collective monitoring and management of your application logs, scheduled job logs, crash logs, etc. in a structured manner. It provides one centralized dashboard to view and structure live broadcasts of data from all across your services.
 ### Data Collection Points
 1.  **Raqeebah CLI:** Put `raqeebah run` in front of any command and it broadcasts that command's output to Raqeebah:
@@ -144,6 +147,18 @@ Contributions are welcome. Two rules, both about making changes reviewable:
 **Using an LLM is fine, as long as you have reviewed what it wrote.** There is no disclosure ritual and no penalty for the tool. The condition is ownership: you have read every line, you understand why each one is there, and you can answer for it in review. Code the author cannot explain is what gets turned away, whoever or whatever wrote it.
 
 [CONTRIBUTING.md](CONTRIBUTING.md) has the longer form, including the exact checks CI runs so you can run them first.
+
+### Supporters
+
+Raqeebah is developed in the open and supported on [Patreon](https://www.patreon.com/SannanOfficial). Every tier is listed there, along with what each one includes.
+
+**Gold Sponsors** — none yet.
+
+**Silver Sponsors** — none yet.
+
+**Bronze Sponsors** — none yet.
+
+**Supporters** — none yet.
 
 ### License
 

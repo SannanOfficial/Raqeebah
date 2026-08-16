@@ -1,14 +1,34 @@
 import Link from "next/link";
+import type { ReactNode } from "react";
 
 import Column from "@/components/Column";
 import Console from "@/components/Console";
 import ContactForm from "@/components/ContactForm";
 import KineticHeadline from "@/components/KineticHeadline";
+import PatreonBadge from "@/components/PatreonBadge";
 import Plate from "@/components/Plate";
 import { Code, Mono, SectionTab, Step, Term } from "@/components/Prose";
 import SiteFooter from "@/components/SiteFooter";
 import SiteHeader from "@/components/SiteHeader";
 import { issuesUrl, site } from "@/lib/site";
+
+/** One tier of the supporters list. The key column is wider than `Term`'s
+ *  4.5rem because `supporter` does not fit in it. With no names given the row
+ *  still renders — an empty tier is part of the record, not a gap. */
+function SponsorRow({ tier, children }: { tier: string; children?: ReactNode }) {
+    return (
+        <li className="grid gap-x-5 border-b border-rule py-4 sm:grid-cols-[7rem_minmax(0,1fr)]">
+            <span className="rq-mono">{tier}</span>
+            {children ? (
+                <span className="rq-body min-w-0">{children}</span>
+            ) : (
+                <span className="rq-note" aria-label="none yet">
+                    &mdash;
+                </span>
+            )}
+        </li>
+    );
+}
 
 export default function Home() {
     return (
@@ -205,6 +225,32 @@ export default function Home() {
                         </Link>
                         .
                     </p>
+                </section>
+
+                {/* --- Support ---------------------------------------------------- */}
+                <section aria-labelledby="support-title" className="mt-24">
+                    <SectionTab>support</SectionTab>
+                    <h2 id="support-title" className="rq-plate-title mt-3">
+                        Back the work
+                    </h2>
+                    <p className="rq-body mt-4 max-w-[58ch]">
+                        Raqeebah is free, self-hosted and MIT licensed, and it stays that
+                        way. Patreon is how the time spent on it is funded. Every tier and
+                        what it includes is listed there.
+                    </p>
+                    <div className="mt-8">
+                        <PatreonBadge />
+                    </div>
+
+                    {/* Highest tier first — these are the names promised the most
+                        prominence. Hardcoded on purpose: add a name between the
+                        tags and it appears. */}
+                    <ul className="mt-12 list-none border-t-[3px] border-ink p-0">
+                        <SponsorRow tier="gold" />
+                        <SponsorRow tier="silver" />
+                        <SponsorRow tier="bronze" />
+                        <SponsorRow tier="supporter" />
+                    </ul>
                 </section>
 
                 {/* --- Contact ---------------------------------------------------- */}
