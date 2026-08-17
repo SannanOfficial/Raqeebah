@@ -1,0 +1,29 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2023"],
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "noImplicitOverride": true,
+    "exactOptionalPropertyTypes": true,
+    "verbatimModuleSyntax": true,
+    "isolatedModules": true,
+
+    "declaration": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+
+    // The examples and tests import from `../src/index.ts` with a `.ts`
+    // extension, which is what `--experimental-strip-types` needs to resolve
+    // them without a build step. `tsc` rejects that by default.
+    "allowImportingTsExtensions": true,
+
+    // No DOM lib, so `fetch`, `AbortSignal` and friends come from @types/node.
+    "types": ["node"]
+  },
+  "include": ["src/**/*.ts", "test/**/*.ts", "examples/**/*.ts", "*.ts"],
+  "exclude": ["node_modules", "dist"]
+}

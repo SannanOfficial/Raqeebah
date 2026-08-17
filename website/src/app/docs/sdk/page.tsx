@@ -317,7 +317,12 @@ cargo run -p raqeebah-sdk --example log_hook --features log`}
           <Ref name="log_hook">The logger, and what it does not print.</Ref>
         </Refs>
         <P>
-          Writing a sender for another language?{" "}
+          On Node instead?{" "}
+          <Link href="/docs/node" className="rq-link underline">
+            The Node SDK
+          </Link>{" "}
+          has the same surface and writes the same buffer file. Writing a sender
+          for some other language?{" "}
           <Link href="/docs/api" className="rq-link underline">
             The HTTP API
           </Link>{" "}

@@ -1,0 +1,8 @@
+/node_modules
+/dist
+*.tsbuildinfo
+*.tgz
+
+# Where the examples put their buffer when run from this directory.
+/.raqeebah/
+/.raqeebah-example/

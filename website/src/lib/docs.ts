@@ -83,12 +83,23 @@ export const docsNav = [
           "Add the Rust SDK, track a function, attach a tracing or log hook, and run the six demos in the repository.",
       },
       {
+        slug: "node",
+        href: "/docs/node",
+        label: "The Node SDK",
+        tab: "node",
+        heading: "THE SAME SDK, IN TYPESCRIPT",
+        lede: "Same surface, same guarantees, same bytes on the wire as the Rust SDK — down to the buffer file, which either one can pick up where the other left it.",
+        title: "The Node SDK",
+        description:
+          "Add the Node.js and TypeScript SDK, track a function, attach a pino or winston hook, and run the five demos in the repository.",
+      },
+      {
         slug: "api",
         href: "/docs/api",
         label: "The HTTP API",
         tab: "http",
         heading: "SENDING EVENTS YOURSELF",
-        lede: "There is no SDK for your language yet. This is everything you need to write one: the signature, the two ingest routes, and how to tell a retry from a rejection.",
+        lede: "No SDK for your language yet? This is everything you need to write one: the signature, the two ingest routes, and how to tell a retry from a rejection.",
         title: "The HTTP API",
         description:
           "The HMAC signing algorithm, the ingest endpoints, the error envelope and retry classification for the Raqeebah API.",

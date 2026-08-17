@@ -73,12 +73,17 @@ ldd target/x86_64-unknown-linux-musl/debug/raqeebah   # must find no shared libr
 shellcheck website/public/install.sh
 ```
 
-**The two front ends are not in CI, so they are on you.** If you touched either:
+**The JavaScript is not in CI, so it is on you.** If you touched any of it:
 
 ```bash
 cd website   && npm run lint && npm run build
 cd dashboard && npm run check          # lint, tsc --noEmit, and the design invariants
+cd sdks/node && npm run check          # lint, tsc --noEmit, and node --test
 ```
+
+For `sdks/node`, also `npm run build` if you changed the shape of the package —
+it produces the dual ESM/CJS output and then checks that both entry points
+actually load, which nothing else catches.
 
 ## Where things live
 
@@ -87,6 +92,7 @@ cd dashboard && npm run check          # lint, tsc --noEmit, and the design inva
 | `crates/core` | The half of a sender that has nothing to do with where events come from: the buffer, batching, signing, transport. Blocking, no tokio. Shared by the CLI and the SDK. |
 | `crates/cli` | The `raqeebah` binary — `run`, `watch`, `init`. Client-side; it sits beside your code, not on the server. |
 | `crates/sdk` | The `raqeebah-sdk` library. Async, built on the same buffer and sender the CLI uses. Runnable demos in `crates/sdk/examples/`. |
+| `sdks/node` | `@raqeebah/sdk`, the same SDK for Node.js. No `crates/core` to share, so it carries its own port of the buffer, batching, signing and transport — held to the same wire behaviour by a signing vector both sides test against. Runnable demos in `sdks/node/examples/`. |
 | `crates/server` | The `raqeebah-server` binary and the library its integration tests drive in process. Migrations in `crates/server/migrations/`, applied by hand — the server deliberately does not apply its own. |
 | `dashboard/` | The operator UI. Next.js. |
 | `website/` | The public site and `install.sh`. Next.js. |
@@ -109,6 +115,13 @@ Three things that are load-bearing and easy to break by accident:
 - **`hmac` and `sha2` versions are pinned three ways** across `crates/core`,
   `crates/cli` and `crates/server`. The server verifies signatures the core
   produces; a version that drifts on one side only fails at runtime.
+
+- **The signing scheme now has a second implementation.** `sdks/node` computes
+  the same HMAC from the same message, and nothing but a test says so. Both
+  sides pin the same frozen vector — `crates/core/src/signing.rs` and
+  `sdks/node/test/signing.test.ts` — and `website/src/app/docs/api/page.tsx`
+  publishes it. Changing the construction means changing all four together, or
+  one client starts failing every request with `bad_signature`.
 
 ## Commits
 

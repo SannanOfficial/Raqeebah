@@ -39,8 +39,8 @@ export default function Page() {
             what produces an API key.
           </Ref>
           <Ref name="A collection point">
-            The CLI, the Rust SDK, or your own HTTP client. All three send the
-            same thing the same way.
+            The CLI, an SDK, or your own HTTP client. All of them send the same
+            thing the same way.
           </Ref>
         </Refs>
 
@@ -82,9 +82,13 @@ export default function Page() {
             <Link href="/docs/cli" className="rq-link underline">
               CLI
             </Link>{" "}
-            or add the{" "}
+            or add an SDK —{" "}
             <Link href="/docs/sdk" className="rq-link underline">
-              Rust SDK
+              Rust
+            </Link>{" "}
+            or{" "}
+            <Link href="/docs/node" className="rq-link underline">
+              Node
             </Link>
             . Events start appearing in the dashboard as they arrive.
           </Ref>
@@ -112,14 +116,22 @@ export default function Page() {
             Follows a text file through rotation and truncation, and remembers
             where it had reached.
           </Ref>
-          <Ref name="The Rust SDK" meta="you own the code">
+          <Ref name="An SDK" meta="you own the code">
             Called from inside the work, so it knows what it was measuring and
             asserts <Mono>success</Mono> or <Mono>failure</Mono> outright. Also
-            gives you logging hooks that capture an existing{" "}
-            <Mono>tracing</Mono> or <Mono>log</Mono> setup.
+            gives you logging hooks that capture an existing setup —{" "}
+            <Mono>tracing</Mono> or <Mono>log</Mono> in{" "}
+            <Link href="/docs/sdk" className="rq-link underline">
+              Rust
+            </Link>
+            , <Mono>pino</Mono> or <Mono>winston</Mono> in{" "}
+            <Link href="/docs/node" className="rq-link underline">
+              Node
+            </Link>
+            . The two have the same surface and send the same bytes.
           </Ref>
           <Ref name="The HTTP API" meta="anything else">
-            Python and Node.js SDKs are still to come. Until then,{" "}
+            A Python SDK is still to come. Until then,{" "}
             <Link href="/docs/api" className="rq-link underline">
               the API reference
             </Link>{" "}

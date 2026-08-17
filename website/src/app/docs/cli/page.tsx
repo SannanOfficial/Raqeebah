@@ -181,11 +181,15 @@ TimeoutStopSec=20`}
           </Ref>
         </Refs>
         <P>
-          Sending from inside your own program instead?{" "}
+          Sending from inside your own program instead? The{" "}
           <Link href="/docs/sdk" className="rq-link underline">
-            The Rust SDK
+            Rust
           </Link>{" "}
-          uses the same buffer and sender, and can assert an outcome rather than
+          and{" "}
+          <Link href="/docs/node" className="rq-link underline">
+            Node
+          </Link>{" "}
+          SDKs write the same buffer and can assert an outcome rather than
           reporting an exit code.
         </P>
       </Section>
