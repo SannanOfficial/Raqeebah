@@ -94,6 +94,17 @@ export const docsNav = [
           "Add the Node.js and TypeScript SDK, track a function, attach a pino or winston hook, and run the five demos in the repository.",
       },
       {
+        slug: "python",
+        href: "/docs/python",
+        label: "The Python SDK",
+        tab: "python",
+        heading: "THE SAME SDK, SYNCHRONOUS",
+        lede: "The half of the design that was already blocking and thread-based, in the language that wants it that way — and the same bytes on the wire as the other two.",
+        title: "The Python SDK",
+        description:
+          "Add the Python SDK, track a function or a block, attach a logging handler, and run the four demos in the repository.",
+      },
+      {
         slug: "api",
         href: "/docs/api",
         label: "The HTTP API",

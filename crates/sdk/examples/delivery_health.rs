@@ -103,6 +103,14 @@ impl Reporter for Printer {
         self.note(format!("dropped one event the server refused: {e}"));
     }
 
+    /// Events dropped to keep the buffer inside its age and size bounds — not a
+    /// failure, but it costs events, so it is never silent.
+    fn evicted(&self, count: u64) {
+        self.note(format!(
+            "{count} event(s) evicted to keep the buffer bounded"
+        ));
+    }
+
     /// Delivery has started failing. Called once per episode, not per attempt,
     /// so this is safe to page on.
     fn failing(&self, trouble: Trouble, message: &str) {

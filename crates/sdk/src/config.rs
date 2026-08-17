@@ -98,6 +98,16 @@ impl Reporter for DefaultReporter {
         );
     }
 
+    fn evicted(&self, count: u64) {
+        report(
+            Level::Warn,
+            &format!(
+                "raqeebah: {count} buffered event(s) were too old or too many to keep, \
+                 and were discarded."
+            ),
+        );
+    }
+
     fn failing(&self, trouble: Trouble, message: &str) {
         let text = match trouble {
             Trouble::Throttled => format!(

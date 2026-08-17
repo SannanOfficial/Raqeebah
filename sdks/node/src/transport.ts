@@ -96,7 +96,11 @@ export class Transport {
       }
     }
 
-    throw parseError(response.status, text);
+    throw parseError(
+      response.status,
+      text,
+      parseRetryAfter(response.headers.get("retry-after")),
+    );
   }
 }
 
@@ -108,7 +112,11 @@ export class Transport {
  * plain text. A reverse proxy in front may return HTML. None of those should
  * turn into a parse failure that hides the status code.
  */
-export function parseError(status: number, body: string): ServerError {
+export function parseError(
+  status: number,
+  body: string,
+  retryAfter?: number,
+): ServerError {
   try {
     const parsed = JSON.parse(body) as unknown;
     if (
@@ -118,13 +126,44 @@ export function parseError(status: number, body: string): ServerError {
       typeof (parsed as Record<string, unknown>).message === "string"
     ) {
       const envelope = parsed as { error: string; message: string };
-      return new ServerError(status, envelope.error, envelope.message);
+      return new ServerError(
+        status,
+        envelope.error,
+        envelope.message,
+        retryAfter,
+      );
     }
   } catch {
     // Not JSON. Fall through to the summary.
   }
 
-  return new ServerError(status, "", summarise(body));
+  return new ServerError(status, "", summarise(body), retryAfter);
+}
+
+/**
+ * Reads `Retry-After` as whole seconds, and refuses to guess.
+ *
+ * HTTP also permits an absolute date. This server never sends one — it emits an
+ * integer clamped to `[1, 60]` — but a proxy in front might, and a date parsed
+ * wrongly would be worse than no hint at all, so anything that is not a plain
+ * non-negative integer is ignored and the sender falls back to its own backoff.
+ *
+ * The ceiling is the sender's own `MAX_BACKOFF_MS`. Honouring an arbitrary value
+ * would let a broken or hostile intermediary park a sender for hours by
+ * answering with one large number.
+ */
+export function parseRetryAfter(header: string | null): number | undefined {
+  const MAX_RETRY_AFTER_SECONDS = 60;
+
+  if (header === null) return undefined;
+  // `Number` would accept "1.5", "0x10" and " " — none of which is what the
+  // header means.
+  if (!/^\s*\d+\s*$/.test(header)) return undefined;
+
+  const seconds = Number.parseInt(header, 10);
+  return Number.isFinite(seconds)
+    ? Math.min(seconds, MAX_RETRY_AFTER_SECONDS)
+    : undefined;
 }
 
 /**

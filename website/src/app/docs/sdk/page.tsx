@@ -208,6 +208,7 @@ log::set_max_level(log::LevelFilter::Info);`}
 impl Reporter for MyReporter {
     fn buffer_failed(&self, message: &str) { … }
     fn discarded(&self, e: &ServerError)   { … }
+    fn evicted(&self, count: u64)          { … }
     fn failing(&self, t: Trouble, m: &str) { … }
     fn recovered(&self)                    { … }
     fn fatal(&self, e: &ServerError)       { … }
@@ -234,6 +235,13 @@ let config = Config::new(server, service_id, api_key)
             One event the server will never accept, dropped so the queue can
             move. The alternative is one malformed event wedging everything
             behind it.
+          </Ref>
+          <Ref name="evicted(u64)">
+            Events dropped to keep the buffer inside its age and size bounds —
+            older than the server would accept, or past the row and byte
+            ceilings. Not a failure; it is the buffer doing what it was built to
+            do. But it costs events, so it is never silent. Lifecycle events are
+            never evicted: they are the skeleton that makes a run legible.
           </Ref>
           <Ref name="fatal(&ServerError)">
             The credential was refused. Retrying cannot fix a wrong or revoked
@@ -317,12 +325,16 @@ cargo run -p raqeebah-sdk --example log_hook --features log`}
           <Ref name="log_hook">The logger, and what it does not print.</Ref>
         </Refs>
         <P>
-          On Node instead?{" "}
+          On Node or Python instead? The{" "}
           <Link href="/docs/node" className="rq-link underline">
-            The Node SDK
+            Node
           </Link>{" "}
-          has the same surface and writes the same buffer file. Writing a sender
-          for some other language?{" "}
+          and{" "}
+          <Link href="/docs/python" className="rq-link underline">
+            Python
+          </Link>{" "}
+          SDKs have the same surface and write the same buffer file. Writing a
+          sender for some other language?{" "}
           <Link href="/docs/api" className="rq-link underline">
             The HTTP API
           </Link>{" "}

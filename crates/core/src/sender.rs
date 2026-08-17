@@ -17,6 +17,15 @@ const DRAIN_BACKOFF: Duration = Duration::from_millis(250);
 
 /// How long delivery must go untroubled before recovery is announced.
 const RECOVERY_QUIET: Duration = Duration::from_secs(5);
+
+/// How often the buffer is swept and trimmed while the sender is idle.
+///
+/// The CLI does this once, at startup, because a `raqeebah run` invocation is
+/// short. A sender embedded in a service can run for months, and startup-only
+/// maintenance would leave exactly the unbounded growth the bounds exist to
+/// stop. A minute is far below the lease and the age ceiling, so nothing is
+/// ever reclaimed or dropped late for want of a pass.
+const MAINTENANCE_INTERVAL: Duration = Duration::from_secs(60);
 const BASE_BACKOFF: Duration = Duration::from_millis(500);
 const MAX_BACKOFF: Duration = Duration::from_secs(60);
 
@@ -36,6 +45,11 @@ pub trait Reporter: Send + Sync + 'static {
     fn buffer_failed(&self, message: &str);
     /// One event the server will never accept, dropped so the queue can move.
     fn discarded(&self, e: &ServerError);
+    /// Events dropped to keep the buffer inside its age and size bounds.
+    ///
+    /// Not a failure — it is the buffer doing what it was built to do — but it
+    /// costs events, and an event this project drops is never dropped quietly.
+    fn evicted(&self, count: u64);
     /// Delivery has started failing. Called once per episode, not per attempt.
     fn failing(&self, trouble: Trouble, message: &str);
     /// Delivery is working again, after a quiet period.
@@ -119,6 +133,7 @@ pub fn spawn(
                 attempt: 0,
                 was_failing: false,
                 last_trouble: None,
+                last_maintenance: None,
             };
             sender.run(&flushing, &stopped);
         }
@@ -140,6 +155,9 @@ struct Sender {
     attempt: u32,
     was_failing: bool,
     last_trouble: Option<Instant>,
+    /// `None` until the first idle moment, so the first pass runs promptly
+    /// rather than a minute in.
+    last_maintenance: Option<Instant>,
 }
 
 /// Which kind of trouble delivery is in. The two read very differently to
@@ -169,6 +187,10 @@ impl Sender {
                 if draining {
                     return;
                 }
+                // Idle is the moment for maintenance: nothing of ours is in
+                // flight for the sweep to take back, and against an empty buffer
+                // it is two cheap statements.
+                self.maintain();
                 std::thread::sleep(FLUSH_INTERVAL);
                 continue;
             }
@@ -184,17 +206,47 @@ impl Sender {
                     stopped.store(true, Ordering::SeqCst);
                     return;
                 }
-                Err(Transient(message)) => {
+                Err(Transient(message, retry_after)) => {
                     self.release(&claimed.ids);
                     self.failing(Trouble::Unreachable, &message);
-                    self.backoff(flushing);
+                    self.backoff(flushing, retry_after);
                 }
-                Err(Throttled(message)) => {
+                Err(Throttled(message, retry_after)) => {
                     self.release(&claimed.ids);
                     self.failing(Trouble::Throttled, &message);
-                    self.backoff(flushing);
+                    self.backoff(flushing, retry_after);
                 }
             }
+        }
+    }
+
+    /// Reclaims rows a dead holder left claimed, and trims the buffer to its
+    /// age and size bounds.
+    ///
+    /// Failures here are swallowed on purpose. This is housekeeping on an idle
+    /// sender, and a buffer that has genuinely broken will say so through the
+    /// next `claim`, which is where the sender stops. Turning a failed sweep
+    /// into that same stop would take a working sender down for a maintenance
+    /// pass it did not need.
+    fn maintain(&mut self) {
+        if self
+            .last_maintenance
+            .is_some_and(|at| at.elapsed() < MAINTENANCE_INTERVAL)
+        {
+            return;
+        }
+        self.last_maintenance = Some(Instant::now());
+
+        let Ok(buffer) = self.buffer.lock() else {
+            return;
+        };
+
+        let _ = buffer.sweep_expired();
+        let evicted = buffer.evict().unwrap_or(0);
+        drop(buffer);
+
+        if evicted > 0 {
+            self.reporter.evicted(evicted);
         }
     }
 
@@ -234,7 +286,10 @@ enum Attempt {
     /// fail identically, so it must be narrowed rather than repeated.
     Malformed(ServerError),
     Fatal(ServerError),
-    Transient(String),
+    /// The rendered error, and what the server's `Retry-After` asked for. The
+    /// hint is `None` for a transport failure, which has no response to read a
+    /// header from.
+    Transient(String, Option<u32>),
 }
 
 /// The two effects the bisection needs, named so the algorithm can be tested
@@ -263,14 +318,16 @@ fn bisect<S: BatchSink>(
     match sink.attempt(ids, payloads) {
         Attempt::Delivered => Ok(()),
         Attempt::Fatal(e) => Err(Fatal(e)),
-        // The wire code is on the front of the rendered error, so a throttle
-        // can be told apart from an outage without threading a second field
-        // through the bisection.
-        Attempt::Transient(m) => {
+        // The wire code is on the front of the rendered error, which is what
+        // tells a throttle from an outage. Deliberately still a string test
+        // rather than a second field: a transport failure carries no code at
+        // all, so this is the one check that classifies both without a separate
+        // path for each.
+        Attempt::Transient(m, retry_after) => {
             if m.starts_with("rate_limited") {
-                Err(Throttled(m))
+                Err(Throttled(m, retry_after))
             } else {
-                Err(Transient(m))
+                Err(Transient(m, retry_after))
             }
         }
         Attempt::Malformed(e) => {
@@ -305,10 +362,11 @@ impl BatchSink for Sender {
             }
             Err(CoreError::Server(e)) => match classify(e.status, &e.code) {
                 Disposition::Fatal => Attempt::Fatal(e),
-                Disposition::Retry => Attempt::Transient(e.to_string()),
+                Disposition::Retry => Attempt::Transient(e.to_string(), e.retry_after),
                 Disposition::Malformed => Attempt::Malformed(e),
             },
-            Err(e) => Attempt::Transient(e.to_string()),
+            // A transport failure: no response, so no hint.
+            Err(e) => Attempt::Transient(e.to_string(), None),
         }
     }
 
@@ -368,9 +426,19 @@ impl Sender {
     /// Returning immediately here turns the drain into a spin: against a
     /// refused connection, which fails instantly, it retried several thousand
     /// times a second and burned the whole flush window doing it.
-    fn backoff(&mut self, flushing: &AtomicBool) {
-        let delay = jitter(delay_for(self.attempt));
-        self.attempt = self.attempt.saturating_add(1);
+    ///
+    /// `retry_after` is the server's own answer to "when should I come back",
+    /// and it wins over the guess. See [`wait_for`].
+    fn backoff(&mut self, flushing: &AtomicBool, retry_after: Option<u32>) {
+        let delay = wait_for(self.attempt, retry_after);
+
+        // Only the guess escalates. When the server has named a time, growing
+        // the exponent on top of it would answer a later refusal with a minute's
+        // wait after being asked for a second — overriding the thing this reads
+        // the header to respect.
+        if retry_after.is_none() {
+            self.attempt = self.attempt.saturating_add(1);
+        }
 
         let deadline = Instant::now() + delay;
 
@@ -393,13 +461,30 @@ impl Sender {
 
 enum SendError {
     Fatal(ServerError),
-    /// Worth trying again. The flag separates "the server said slow down" from
-    /// "the server did not answer", which read very differently to whoever is
-    /// watching the terminal.
-    Transient(String),
-    Throttled(String),
+    /// Worth trying again, with whatever the server's `Retry-After` asked for.
+    ///
+    /// The two variants separate "the server said slow down" from "the server
+    /// did not answer" — which read very differently to whoever is watching the
+    /// terminal, and which now also wait differently: only a throttle arrives
+    /// with a hint, and honouring it beats guessing.
+    Transient(String, Option<u32>),
+    Throttled(String, Option<u32>),
 }
 use SendError::{Fatal, Throttled, Transient};
+
+/// How long to wait before the next attempt.
+///
+/// Without a hint this is the old behaviour: an exponential delay drawn down by
+/// full jitter. With one, the server has said precisely when to come back, so
+/// that figure is honoured as a floor and the jitter shrinks to a spread on top
+/// of it — enough that a fleet given the same answer does not return in
+/// lockstep, small enough that it is still the wait that was asked for.
+fn wait_for(attempt: u32, retry_after: Option<u32>) -> Duration {
+    match retry_after {
+        Some(seconds) => Duration::from_secs(u64::from(seconds)) + jitter(BASE_BACKOFF),
+        None => jitter(delay_for(attempt)),
+    }
+}
 
 fn delay_for(attempt: u32) -> Duration {
     BASE_BACKOFF
@@ -434,11 +519,15 @@ mod tests {
     struct Recording {
         failing: AtomicUsize,
         recovered: AtomicUsize,
+        evicted: AtomicUsize,
     }
 
     impl Reporter for Recording {
         fn buffer_failed(&self, _: &str) {}
         fn discarded(&self, _: &ServerError) {}
+        fn evicted(&self, count: u64) {
+            self.evicted.fetch_add(count as usize, Ordering::SeqCst);
+        }
         fn failing(&self, _: Trouble, _: &str) {
             self.failing.fetch_add(1, Ordering::SeqCst);
         }
@@ -447,6 +536,110 @@ mod tests {
         }
         fn fatal(&self, _: &ServerError) {}
         fn flush_timeout(&self, _: Duration) {}
+    }
+
+    /// The server's answer beats the guess.
+    ///
+    /// Without a hint the wait is drawn from `[0, delay_for(attempt)]`, which on
+    /// the first attempt averages a quarter of a second — far less than a server
+    /// asking for five. Honouring the header is what stops a throttled sender
+    /// returning before the bucket has refilled.
+    #[test]
+    fn a_retry_after_is_honoured_as_a_floor() {
+        for _ in 0..50 {
+            let waited = wait_for(0, Some(5));
+            assert!(
+                waited >= Duration::from_secs(5),
+                "waited {waited:?}, less than the server asked for"
+            );
+            // And not much more: it is the server's figure plus a spread, not a
+            // figure of our own.
+            assert!(waited <= Duration::from_secs(5) + BASE_BACKOFF);
+        }
+    }
+
+    /// Two hosts told the same thing must not come back in the same instant,
+    /// which is the whole reason the backoff is jittered at all.
+    #[test]
+    fn a_retry_after_still_spreads_a_fleet() {
+        let first = wait_for(0, Some(2));
+        assert!((0..100).any(|_| wait_for(0, Some(2)) != first));
+    }
+
+    /// The exponent still governs when the server has said nothing.
+    #[test]
+    fn without_a_hint_the_wait_is_the_old_backoff() {
+        for attempt in 0..8 {
+            let waited = wait_for(attempt, None);
+            assert!(waited <= delay_for(attempt));
+        }
+    }
+
+    /// The counter is what makes a repeated outage back off further each time.
+    /// It must keep doing that — and must *not* do it when the server named a
+    /// time, or the tenth refusal of "come back in one second" would be answered
+    /// a minute later.
+    #[test]
+    fn only_the_guess_escalates() {
+        let mut sender = test_sender();
+        let flushing = AtomicBool::new(true);
+
+        for _ in 0..5 {
+            sender.backoff(&flushing, Some(1));
+        }
+        assert_eq!(sender.attempt, 0, "a server-set wait must not escalate");
+
+        sender.backoff(&flushing, None);
+        assert_eq!(sender.attempt, 1, "a guess must still escalate");
+    }
+
+    /// Maintenance on an idle sender does the two things the CLI does at
+    /// startup, and says what it cost.
+    ///
+    /// A long-lived sender is the case this exists for: the CLI can sweep once
+    /// because an invocation is short, and a service that runs for months
+    /// cannot.
+    #[test]
+    fn idle_maintenance_evicts_and_reports_what_it_dropped() {
+        use crate::event::LOG;
+
+        let recording = Arc::new(Recording::default());
+        let mut sender = sender_reporting(recording.clone());
+
+        {
+            let buffer = sender.buffer.lock().unwrap();
+            // Older than the server would ever accept, so it could only ever sit
+            // at the head of the queue being refused.
+            buffer
+                .connection_for_test()
+                .execute(
+                    "INSERT INTO outbox (run_id, status, payload, byte_len, created_at) \
+                     VALUES ('r', ?1, '{}', 2, unixepoch() - ?2)",
+                    rusqlite::params![LOG, 30 * 24 * 3600i64],
+                )
+                .unwrap();
+        }
+
+        sender.maintain();
+        assert_eq!(recording.evicted.load(Ordering::SeqCst), 1);
+        assert_eq!(sender.buffer.lock().unwrap().pending().unwrap(), 0);
+
+        // And it does not run again on the very next turn of an idle loop,
+        // which spins every 100ms.
+        sender.maintain();
+        assert_eq!(recording.evicted.load(Ordering::SeqCst), 1);
+    }
+
+    /// Nothing to report when there was nothing to drop — an idle sender against
+    /// a healthy buffer must stay quiet.
+    #[test]
+    fn maintenance_says_nothing_when_it_drops_nothing() {
+        let recording = Arc::new(Recording::default());
+        let mut sender = sender_reporting(recording.clone());
+
+        sender.maintain();
+
+        assert_eq!(recording.evicted.load(Ordering::SeqCst), 0);
     }
 
     #[test]
@@ -503,6 +696,7 @@ mod tests {
             attempt: 0,
             was_failing: false,
             last_trouble: None,
+            last_maintenance: None,
         }
     }
 
@@ -550,7 +744,7 @@ mod tests {
         let flushing = AtomicBool::new(true);
 
         let start = Instant::now();
-        sender.backoff(&flushing);
+        sender.backoff(&flushing, None);
         let waited = start.elapsed();
 
         assert!(
@@ -573,7 +767,7 @@ mod tests {
         let start = Instant::now();
         for _ in 0..4 {
             sender.attempt = 0;
-            sender.backoff(&flushing);
+            sender.backoff(&flushing, None);
         }
         assert!(start.elapsed() < Duration::from_secs(4));
     }
@@ -606,6 +800,7 @@ mod tests {
                     status: 400,
                     code: "bad_request".into(),
                     message: "message exceeds 1048576 bytes".into(),
+                    retry_after: None,
                 });
             }
             self.delivered.extend_from_slice(ids);
@@ -690,6 +885,7 @@ mod tests {
                     status: 403,
                     code: "service_revoked".into(),
                     message: "service is revoked".into(),
+                    retry_after: None,
                 })
             }
             fn discard(&mut self, _id: i64, _e: &ServerError) {

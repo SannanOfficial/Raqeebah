@@ -99,6 +99,16 @@ impl Transport {
         let mut response = response.map_err(|e| CoreError::Transport(e.to_string()))?;
 
         let status = response.status().as_u16();
+
+        // Copied out before the body is read, because `body_mut` borrows the
+        // response mutably and the header would no longer be reachable.
+        let retry_after = parse_retry_after(
+            response
+                .headers()
+                .get(ureq::http::header::RETRY_AFTER)
+                .and_then(|v| v.to_str().ok()),
+        );
+
         let body = response
             .body_mut()
             .read_to_string()
@@ -110,7 +120,7 @@ impl Transport {
             });
         }
 
-        Err(CoreError::Server(parse_error(status, &body)))
+        Err(CoreError::Server(parse_error(status, &body, retry_after)))
     }
 }
 
@@ -120,7 +130,7 @@ impl Transport {
 /// own extractor rejections — a malformed body, a missing content type —
 /// return plain text. A reverse proxy in front may return HTML. None of those
 /// should turn into a parse failure that hides the status code.
-fn parse_error(status: u16, body: &str) -> ServerError {
+fn parse_error(status: u16, body: &str, retry_after: Option<u32>) -> ServerError {
     #[derive(serde::Deserialize)]
     struct Envelope {
         error: String,
@@ -132,13 +142,35 @@ fn parse_error(status: u16, body: &str) -> ServerError {
             status,
             code: e.error,
             message: e.message,
+            retry_after,
         },
         Err(_) => ServerError {
             status,
             code: String::new(),
             message: summarise(body),
+            retry_after,
         },
     }
+}
+
+/// Reads `Retry-After` as whole seconds, and refuses to guess.
+///
+/// HTTP also permits an absolute date. This server never sends one — it emits an
+/// integer clamped to `[1, 60]` — but a proxy in front might, and a date parsed
+/// wrongly would be worse than no hint at all, so anything that is not a plain
+/// non-negative integer is ignored and the sender falls back to its own backoff.
+///
+/// The ceiling is the sender's own `MAX_BACKOFF`. Honouring an arbitrary value
+/// would let a broken or hostile intermediary park a sender for hours by
+/// answering with one large number.
+fn parse_retry_after(header: Option<&str>) -> Option<u32> {
+    const MAX_RETRY_AFTER_SECONDS: u32 = 60;
+
+    header?
+        .trim()
+        .parse::<u32>()
+        .ok()
+        .map(|seconds| seconds.min(MAX_RETRY_AFTER_SECONDS))
 }
 
 /// Keeps an HTML error page from filling the terminal while still showing
@@ -164,6 +196,7 @@ mod tests {
         let e = parse_error(
             403,
             r#"{"error":"service_revoked","message":"service is revoked"}"#,
+            None,
         );
         assert_eq!(e.code, "service_revoked");
         assert_eq!(e.status, 403);
@@ -178,13 +211,14 @@ mod tests {
         let e = parse_error(
             415,
             "Expected request with `Content-Type: application/json`",
+            None,
         );
         assert_eq!(e.status, 415);
         assert!(e.code.is_empty());
         assert!(e.message.contains("Content-Type"));
 
         assert_eq!(
-            parse_error(502, "").message,
+            parse_error(502, "", None).message,
             "the server returned no explanation"
         );
     }
@@ -192,9 +226,54 @@ mod tests {
     #[test]
     fn a_long_error_page_is_summarised() {
         let html = "<html>".to_string() + &"x".repeat(5000);
-        let e = parse_error(502, &html);
+        let e = parse_error(502, &html, None);
         assert!(e.message.len() < 400);
         assert!(e.message.ends_with('…'));
+    }
+
+    /// The server sends whole seconds, so that is what is read.
+    #[test]
+    fn a_retry_after_in_seconds_is_read() {
+        assert_eq!(parse_retry_after(Some("7")), Some(7));
+        assert_eq!(parse_retry_after(Some("  7  ")), Some(7));
+        assert_eq!(parse_retry_after(Some("1")), Some(1));
+        assert_eq!(
+            parse_error(
+                429,
+                r#"{"error":"rate_limited","message":"slow down"}"#,
+                Some(3)
+            )
+            .retry_after,
+            Some(3)
+        );
+    }
+
+    /// HTTP also permits a date, and a proxy in front may send one. Guessing at
+    /// it would be worse than having no hint: the sender's own backoff is a
+    /// sound fallback, and a misparsed date is not.
+    #[test]
+    fn anything_that_is_not_whole_seconds_is_ignored() {
+        for header in [
+            "Wed, 21 Oct 2026 07:28:00 GMT",
+            "",
+            "soon",
+            "-5",
+            "1.5",
+            "1s",
+        ] {
+            assert_eq!(parse_retry_after(Some(header)), None, "{header:?}");
+        }
+        assert_eq!(parse_retry_after(None), None);
+    }
+
+    /// A broken or hostile intermediary must not be able to park a sender for
+    /// hours by answering with one large number.
+    #[test]
+    fn an_absurd_retry_after_is_clamped() {
+        assert_eq!(parse_retry_after(Some("86400")), Some(60));
+        assert_eq!(parse_retry_after(Some("4294967295")), Some(60));
+        // Past the range of the type entirely, so it does not parse at all.
+        assert_eq!(parse_retry_after(Some("99999999999999999999")), None);
     }
 
     #[test]

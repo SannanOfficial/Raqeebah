@@ -55,6 +55,11 @@ pub struct ServerError {
     pub status: u16,
     pub code: String,
     pub message: String,
+    /// What the server's `Retry-After` asked for, in whole seconds.
+    ///
+    /// Only a `429` carries one, so this is `None` everywhere else — including
+    /// on a transport failure, which has no response to read a header from.
+    pub retry_after: Option<u32>,
 }
 
 impl fmt::Display for ServerError {
@@ -98,9 +103,8 @@ pub fn classify(status: u16, code: &str) -> Disposition {
         // answer rather than an exotic one: it means "too fast", not "wrong".
         // Retrying is what keeps a throttled sender lossless — the events stay
         // buffered and go out once the bucket refills. The response carries a
-        // `Retry-After`, which this does not yet read; the backoff below is
-        // already jittered and capped at a minute, so honouring the header
-        // would be a refinement rather than a fix.
+        // `Retry-After` saying exactly how long that is, which the sender reads
+        // from `ServerError::retry_after` and waits out instead of guessing.
         "rate_limited" => Disposition::Retry,
 
         "bad_request" => Disposition::Malformed,

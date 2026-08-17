@@ -76,6 +76,22 @@ export class Raqeebah {
         ? await EventBuffer.open(buffering.dir, config.serviceId)
         : await EventBuffer.inMemory();
 
+    // The same two calls the CLI makes the moment it opens the buffer, and for
+    // the same reasons.
+    //
+    // The sweep reclaims rows a previous run claimed and died holding. Without
+    // it those events are buffered, durable, and never sent again — the one
+    // failure the durable buffer exists to prevent, arrived at by a different
+    // road. It can cause a re-send, which is safe: the payload goes back byte
+    // for byte, timestamp included, so the server recognises the duplicate.
+    //
+    // The eviction drops rows already too old for the server's 90-day window.
+    // They would be refused as `bad_request`, which is not retryable, so each
+    // one is a poison pill at the head of the queue until it is gone.
+    buffer.sweepExpired();
+    const evicted = buffer.evict();
+    if (evicted > 0) reporter.evicted(evicted);
+
     const transport = new Transport(config.server);
     const credential: Credential = {
       serviceId: config.serviceId,
@@ -253,6 +269,19 @@ export class Raqeebah {
     const sender = this.sender;
     this.sender = undefined;
     if (sender) await sender.flushAndJoin(timeoutMs);
+
+    // Only once the sender has stopped, so nothing is released out from under a
+    // request still in flight. Anything left claimed here is whatever the flush
+    // ran out of time for, and leaving it claimed would make the next start wait
+    // out the full two-minute lease before it could send events that are free
+    // right now.
+    try {
+      this.buffer.releaseAll();
+    } catch {
+      // On the way out, with the caller already holding a flush failure to
+      // hear about. A lease that expires in two minutes is not worth
+      // displacing it.
+    }
 
     if (failure !== undefined) throw failure;
   }

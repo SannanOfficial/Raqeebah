@@ -40,6 +40,9 @@ struct Connected {
     buffer: Buffer,
     transport: Transport,
     credential: Credential,
+    /// How many events the opening eviction discarded. Reported once the
+    /// caller's `Reporter` exists to hear it.
+    evicted: u64,
 }
 
 impl Raqeebah {
@@ -78,9 +81,18 @@ impl Raqeebah {
             buffer,
             transport,
             credential,
+            evicted,
         } = rx.await.map_err(|_| {
             Error::Config("the Raqeebah setup thread stopped unexpectedly".into())
         })??;
+
+        // Said now rather than inside `setup`, which runs before the caller's
+        // reporter is reachable. Dropped events are never silent, and the
+        // opening eviction is the one place they are dropped before the
+        // application has done anything at all.
+        if evicted > 0 {
+            reporter.evicted(evicted);
+        }
 
         let buffer = Arc::new(Mutex::new(buffer));
         let (worker, _thread) = worker::spawn(buffer.clone());
@@ -239,6 +251,15 @@ impl Raqeebah {
             sender.flush_and_join(timeout);
         }
 
+        // Only once the sender has stopped, so nothing is released out from
+        // under a request still in flight. Anything left claimed here is
+        // whatever the flush ran out of time for, and leaving it claimed would
+        // make the next start wait out the full two-minute lease before it could
+        // send events that are free right now.
+        if let Ok(buffer) = self.buffer.lock() {
+            let _ = buffer.release_all();
+        }
+
         outcome
     }
 }
@@ -287,6 +308,20 @@ fn setup(
         Buffering::InMemory => Buffer::in_memory(),
     };
 
+    // The same two calls the CLI makes the moment it opens the buffer
+    // (`crates/cli/src/run.rs`), and for the same reasons.
+    //
+    // The sweep reclaims rows a previous run claimed and died holding. Without
+    // it those events are buffered, durable, and never sent again — the one
+    // failure the durable buffer exists to prevent, arrived at by a different
+    // road. It can cause a re-send, which is safe: the payload goes back byte
+    // for byte, timestamp included, so the server recognises the duplicate.
+    //
+    // The eviction drops rows already too old for the server's 90-day window.
+    // They would be refused as `bad_request`, which is not retryable, so each
+    // one is a poison pill at the head of the queue until it is gone.
+    let evicted = buffer.sweep_expired().and_then(|_| buffer.evict())?;
+
     let transport = Transport::new(server);
     let credential = Credential {
         service_id,
@@ -301,6 +336,7 @@ fn setup(
         buffer,
         transport,
         credential,
+        evicted,
     })
 }
 

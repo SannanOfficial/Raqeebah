@@ -62,12 +62,13 @@ Every technical claim on the poster must trace to the parent repo — `README.md
 or `crates/server/migrations/`.
 
 **The documentation may also trace to the source**: `crates/server/src/`,
-`crates/cli/src/`, `crates/sdk/src/` and `crates/core/src/`, because it
-describes flags, routes and an API that exist nowhere else. The rule is not
-loosened, only widened — do not describe behaviour you have not read. The two
-facts easiest to get wrong are both stated explicitly on the pages where they
-matter: the CLI is client-side, and the server binds `0.0.0.0:3000` hardcoded
-and does not apply its own migrations.
+`crates/cli/src/`, `crates/sdk/src/`, `crates/core/src/`, `sdks/node/src/` and
+`sdks/python/src/`, because it describes flags, routes, an API and three SDKs
+that exist nowhere else. The rule is not loosened, only widened — do not
+describe behaviour you have not read. The two facts easiest to get wrong are
+both stated explicitly on the pages where they matter: the CLI is client-side,
+and the server binds `0.0.0.0:3000` hardcoded and does not apply its own
+migrations.
 
 The product is described in present tense with no development-status caveats.
 Do not invent features, benchmarks, testimonials or customer counts.

@@ -184,10 +184,14 @@ TimeoutStopSec=20`}
           Sending from inside your own program instead? The{" "}
           <Link href="/docs/sdk" className="rq-link underline">
             Rust
-          </Link>{" "}
-          and{" "}
+          </Link>
+          ,{" "}
           <Link href="/docs/node" className="rq-link underline">
             Node
+          </Link>{" "}
+          and{" "}
+          <Link href="/docs/python" className="rq-link underline">
+            Python
           </Link>{" "}
           SDKs write the same buffer and can assert an outcome rather than
           reporting an exit code.

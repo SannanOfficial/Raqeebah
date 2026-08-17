@@ -97,9 +97,10 @@ impl Event {
 /// per-run counter is sufficient and costs no entropy call per line — which
 /// matters at high line rates.
 ///
-/// The namespace is the caller's — `cli` for the wrapper, `sdk` for the Rust
-/// SDK. It guards against an SDK inheriting a wrapper's `run_id` and numbering
-/// its own events from zero: the two would collide on
+/// The namespace is the caller's — `cli` for the wrapper, `sdk` for any SDK
+/// (all three of them; two SDKs never share a `run_id`, so they need no
+/// namespace of their own). It guards against an SDK inheriting a wrapper's
+/// `run_id` and numbering its own events from zero: the two would collide on
 /// `(run_id, idempotency_key)` and one side's events would be silently swallowed
 /// as duplicates. Nothing on the server reads the prefix; it is purely a
 /// client-side convention protecting a shared key space.

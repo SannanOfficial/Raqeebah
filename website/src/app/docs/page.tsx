@@ -85,10 +85,14 @@ export default function Page() {
             or add an SDK —{" "}
             <Link href="/docs/sdk" className="rq-link underline">
               Rust
-            </Link>{" "}
-            or{" "}
+            </Link>
+            ,{" "}
             <Link href="/docs/node" className="rq-link underline">
               Node
+            </Link>{" "}
+            or{" "}
+            <Link href="/docs/python" className="rq-link underline">
+              Python
             </Link>
             . Events start appearing in the dashboard as they arrive.
           </Ref>
@@ -128,14 +132,18 @@ export default function Page() {
             <Link href="/docs/node" className="rq-link underline">
               Node
             </Link>
-            . The two have the same surface and send the same bytes.
+            , <Mono>logging</Mono> in{" "}
+            <Link href="/docs/python" className="rq-link underline">
+              Python
+            </Link>
+            . All three have the same surface and send the same bytes.
           </Ref>
           <Ref name="The HTTP API" meta="anything else">
-            A Python SDK is still to come. Until then,{" "}
+            For a language with no SDK yet,{" "}
             <Link href="/docs/api" className="rq-link underline">
               the API reference
             </Link>{" "}
-            is everything you need to send from another language.
+            is everything you need to write one.
           </Ref>
         </Refs>
       </Section>

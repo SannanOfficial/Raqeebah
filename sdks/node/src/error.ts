@@ -8,14 +8,28 @@
 export class ServerError extends Error {
   readonly status: number;
   readonly code: string;
+  /**
+   * What the server's `Retry-After` asked for, in whole seconds.
+   *
+   * Only a `429` carries one, so this is `undefined` everywhere else —
+   * including on a transport failure, which has no response to read a header
+   * from.
+   */
+  readonly retryAfter: number | undefined;
 
-  constructor(status: number, code: string, message: string) {
+  constructor(
+    status: number,
+    code: string,
+    message: string,
+    retryAfter?: number,
+  ) {
     // `{code} ({status}): {message}` — the same rendering as Rust's `Display`,
     // which the sender relies on to tell a throttle from an outage.
     super(`${code} (${status}): ${message}`);
     this.name = "ServerError";
     this.status = status;
     this.code = code;
+    this.retryAfter = retryAfter;
   }
 }
 
@@ -57,7 +71,9 @@ export function classify(status: number, code: string): Disposition {
 
     // The server meters ingestion per service, so this is an ordinary answer
     // rather than an exotic one: it means "too fast", not "wrong". Retrying is
-    // what keeps a throttled sender lossless.
+    // what keeps a throttled sender lossless — and the response carries a
+    // `Retry-After` saying exactly how long, which the sender reads from
+    // `ServerError.retryAfter` and waits out instead of guessing.
     case "rate_limited":
       return "retry";
 

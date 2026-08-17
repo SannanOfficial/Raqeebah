@@ -77,10 +77,12 @@ shellcheck website/public/install.sh`}
         </CodeBlock>
         <P>
           The integration tests skip without a database, so run them with one.
-          Neither front end is in CI, so if you touched one, that check is
-          yours: <Mono>npm run lint &amp;&amp; npm run build</Mono> in{" "}
+          Only the Rust is in CI, so anything else you touched is your check to
+          run: <Mono>npm run lint &amp;&amp; npm run build</Mono> in{" "}
           <Mono>website/</Mono>, <Mono>npm run check</Mono> in{" "}
-          <Mono>dashboard/</Mono>.
+          <Mono>dashboard/</Mono> and <Mono>sdks/node/</Mono>, and{" "}
+          <Mono>ruff check . &amp;&amp; ruff format --check . &amp;&amp; pytest</Mono>{" "}
+          in <Mono>sdks/python/</Mono>.
         </P>
       </Section>
 

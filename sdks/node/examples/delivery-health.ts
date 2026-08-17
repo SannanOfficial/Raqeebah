@@ -55,6 +55,14 @@ class Printer implements Reporter {
     this.note(`dropped one event the server refused: ${error.message}`);
   }
 
+  /**
+   * Events dropped to keep the buffer inside its age and size bounds — not a
+   * failure, but it costs events, so it is never silent.
+   */
+  evicted(count: number): void {
+    this.note(`${count} event(s) evicted to keep the buffer bounded`);
+  }
+
   /** Delivery has started failing. Called once per episode, not per attempt, so this is safe to page on. */
   failing(trouble: Trouble, message: string): void {
     const what =

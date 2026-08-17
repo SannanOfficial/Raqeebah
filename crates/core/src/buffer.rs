@@ -370,6 +370,13 @@ impl Buffer {
         Ok(())
     }
 
+    /// The raw connection, so the sender's tests can age a row the way this
+    /// module's own tests do.
+    #[cfg(test)]
+    pub(crate) fn connection_for_test(&self) -> &Connection {
+        &self.conn
+    }
+
     pub fn get_meta(&self, key: &str) -> Result<Option<String>> {
         self.conn
             .query_row("SELECT value FROM meta WHERE key = ?1", params![key], |r| {

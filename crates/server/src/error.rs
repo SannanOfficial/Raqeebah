@@ -48,6 +48,12 @@ pub enum ApiError {
 
 /// A hint longer than a client's own maximum backoff tells it something it
 /// will not honour. The CLI caps at 60s, so there is nothing to gain past that.
+///
+/// Since the SDKs began reading this header rather than ignoring it, that is a
+/// coupling rather than an observation: all three clamp an incoming hint to the
+/// same 60 seconds, so a larger value here would be silently cut down at the
+/// other end. Raising it means raising `MAX_BACKOFF` in `crates/core`,
+/// `sdks/node` and `sdks/python` in the same change.
 const MAX_RETRY_AFTER_SECONDS: u64 = 60;
 
 impl ApiError {

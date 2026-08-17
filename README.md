@@ -23,7 +23,7 @@ Raqeebah is a self-hosted platform made for the collective monitoring and manage
     - **Trackers** around specified functions, recording initiation, execution, and success or failure. Unlike the CLI, an SDK knows what it is measuring, so it can assert `success` or `failure` outright.
     - **Logging hooks** attached once at startup to your existing setup (Rust's `tracing` or `log`, Python's `logging`, Node's `winston`/`pino`). After that every call through that logger is captured and tagged with its source, with nothing else to change.
 
-    **Two exist so far** — Rust in `crates/sdk` and Node.js in `sdks/node`. They have the same surface, the same guarantees and the same bytes on the wire, down to a shared signing test vector; the buffer file is even the same format, so a service can move between them without losing what was waiting. Python is still to come. See [Rust SDK](#rust-sdk) and [Node SDK](#node-sdk) below for how to add each one, and `crates/sdk/examples/` and `sdks/node/examples/` for programs you can run.
+    **All three exist** — Rust in `crates/sdk`, Node.js in `sdks/node`, Python in `sdks/python`. They have the same surface, the same guarantees and the same bytes on the wire, down to a signing test vector all three pin; the buffer file is the same format too, so a service can move between them without losing what was waiting. See [Rust SDK](#rust-sdk), [Node SDK](#node-sdk) and [Python SDK](#python-sdk) below for how to add each one, and the `examples/` directory beside each for programs you can run.
 
 ### What Raqeebah Currently Does Not Track:
 1. Remote file changes
@@ -163,6 +163,66 @@ node examples/winston-hook.ts
 
 `sdks/node/README.md` has the full surface, and a short list of the places Node forced a choice the Rust SDK did not have to make.
 
+### Python SDK
+
+The same SDK for Python, in `sdks/python`. Not on PyPI yet, so install it from this repository:
+
+```bash
+pip install "raqeebah-sdk @ git+https://github.com/SannanOfficial/Raqeebah@v0.1.0#subdirectory=sdks/python"
+```
+
+Python 3.10 or later, and no runtime dependencies at all — `sqlite3`, `hmac`, `hashlib`, `uuid`, `http.client` and `logging` are the whole of it. The buffer is the same SQLite outbox, in the same `{service_id}.db` format, as the other two write.
+
+The API is synchronous. `crates/core` is already blocking and thread-based, so this is that design in Python rather than a simplification of it — and it is what `logging.Handler.emit`, cron scripts, Celery tasks and Django commands all want.
+
+```python
+from raqeebah import Buffering, Config, Raqeebah
+
+raqeebah = Raqeebah.connect(Config(
+    server=server, service_id=service_id, api_key=api_key,
+    buffer=Buffering.durable("/var/lib/myapp/raqeebah"),
+))
+
+# A run you drive yourself.
+run = raqeebah.run("nightly-report")
+run.log("gathering yesterday's rows")
+run.success()
+
+# Or the same thing around some work, in either spelling.
+@raqeebah.track("nightly-report")
+def generate_report(): ...
+
+with raqeebah.track("nightly-report") as run:
+    run.log("gathering yesterday's rows")
+
+raqeebah.shutdown(5.0)
+```
+
+Everything the Rust section above says still holds: `connect` is a real handshake and opens the ambient run, `log` returns once the event is committed to the buffer rather than once the server has it, delivery trouble goes to a `Reporter`, and the shutdown is not optional — an `atexit` handler cannot drain, because draining is a network wait and by then there is no time left to spend on one. Timeouts are seconds, as a float, since that is what `time.sleep` and `Thread.join` take.
+
+The logging hook is the standard library's `logging`, in place of Rust's `tracing` and `log`:
+
+```python
+from raqeebah.logging import RaqeebahHandler
+
+logging.getLogger("billing").addHandler(RaqeebahHandler(raqeebah))
+```
+
+It drops records from the `raqeebah` logger, and that is load-bearing rather than tidiness: the default reporter writes delivery trouble through that same facade, so without it a server being down would produce a warning, the warning would become an event, and the event would be queued for the server that is down.
+
+**Try it.** `sdks/python/examples/` holds four programs, against the same three environment variables:
+
+```bash
+python examples/quickstart.py        # connect, log, shut down
+python examples/tracked_job.py       # runs, track in both spellings, failures
+python examples/delivery_health.py   # buffering and a custom Reporter
+python examples/logging_hook.py
+```
+
+Four rather than five: the other two SDKs each have two hook demos because they have two logging facades, and Python has one.
+
+`sdks/python/README.md` has the full surface, and a short list of the places Python forced a choice.
+
 ### Getting Started
 
 **1. Run the server.** Take a release binary — `raqeebah-server-[version]-[target].tar.gz`, published for x86-64 and ARM64 Linux, with the schema inside it — or build it with `cargo build --release`, which puts `raqeebah-server` in `target/release/`. Give it a `DATABASE_URL`, and apply the schema from `crates/server/migrations/` — the server does not run migrations itself, deliberately: applying them needs privileges the running server should not hold. It binds `0.0.0.0:3000`.
@@ -186,7 +246,7 @@ raqeebah init service [project name] [process name] --service-id [id from the da
 
 The key is read from a prompt rather than an argument, so it stays out of your shell history, and the config file it is written to is created `0600`. The CLI only ever holds a service key, which can do nothing but send events for that one service — it never sees a dashboard password.
 
-**4. Start sending**, using the commands above, the [Rust SDK](#rust-sdk) or the [Node SDK](#node-sdk). The dashboard is realtime: it holds an authenticated event stream open, so new events, runs and services appear as they arrive.
+**4. Start sending**, using the commands above or an SDK — [Rust](#rust-sdk), [Node](#node-sdk) or [Python](#python-sdk). The dashboard is realtime: it holds an authenticated event stream open, so new events, runs and services appear as they arrive.
 
 ### Documentation and Support
 

@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+/.venv/
+/dist/
+/build/
+*.egg-info/
+/.pytest_cache/
+/.ruff_cache/
+
+# Where the examples put their buffer when run from this directory.
+/.raqeebah/
+/.raqeebah-example/

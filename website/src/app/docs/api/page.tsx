@@ -80,7 +80,9 @@ requests.post(
 
         <P>
           Check your implementation against this frozen vector before you send
-          anything real. It is the same one the Rust client is tested against.
+          anything real. It is the same one every first-party client is tested
+          against — Rust, Node and Python each pin it, which is what makes them
+          the same client.
         </P>
         <CodeBlock label="known-answer vector">
           {`api key   rqb_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
@@ -205,8 +207,12 @@ POST /events/batch   — { "events": [ … ] }, up to 1000`}
         <Refs>
           <Ref name="Retry — keep the events buffered" meta="stale_timestamp · rate_limited · 5xx · anything unrecognised">
             Back off and try again. <Mono>rate_limited</Mono> carries a{" "}
-            <Mono>Retry-After</Mono> and is an ordinary answer rather than an
-            exotic one: it means too fast, not wrong.{" "}
+            <Mono>Retry-After</Mono> in whole seconds and is an ordinary answer
+            rather than an exotic one: it means too fast, not wrong. Wait what it
+            asks for — all three first-party SDKs honour it as a floor and add a
+            little jitter on top, so a fleet given the same answer does not come
+            back in the same instant. Take the exponential backoff only when
+            there is no header to read.{" "}
             <Mono>stale_timestamp</Mono> is the clock, not the credential —
             re-sign with a fresh timestamp and keep going, because NTP may well
             fix it while the events wait.

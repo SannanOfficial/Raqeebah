@@ -5,7 +5,28 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import { EventBuffer } from "../src/buffer.ts";
-import { INIT, LOG, lifecycleEvent, serializeEvent } from "../src/event.ts";
+import { FINISHED, INIT, LOG, lifecycleEvent, serializeEvent } from "../src/event.ts";
+
+/**
+ * A row of a given status and age, written straight to the table.
+ *
+ * The public surface has no way to backdate an event, and backdating is the
+ * whole point of testing the age bound.
+ */
+function insertAged(
+  buffer: EventBuffer,
+  status: string,
+  ageSeconds: number,
+  byteLen: number,
+): void {
+  buffer
+    .connectionForTest()
+    .prepare(
+      "INSERT INTO outbox (run_id, status, payload, byte_len, created_at) " +
+        "VALUES ('r', ?1, '{}', ?2, unixepoch() - ?3)",
+    )
+    .run(status, byteLen, ageSeconds);
+}
 
 const logEvent = (run: string, n: number) =>
   lifecycleEvent("cli", run, n, LOG, {});
@@ -125,5 +146,109 @@ test("a durable buffer is {service_id}.db in the given directory", async () => {
     reopened.close();
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+/**
+ * The lease is what makes a crashed process recoverable. Without the sweep its
+ * rows stay claimed forever, so events that were buffered successfully are never
+ * sent — the loss the durable buffer exists to prevent, reached by another road.
+ */
+test("the sweep reclaims past the lease and not before", async () => {
+  const buffer = await EventBuffer.inMemory();
+  try {
+    buffer.enqueueAll([logEvent("r", 0)]);
+    buffer.claim(10);
+
+    assert.equal(buffer.sweepExpired(), 0, "still within the lease");
+
+    // Age the claim past the lease, as a dead holder's would be.
+    buffer
+      .connectionForTest()
+      .prepare("UPDATE outbox SET claimed_at = unixepoch() - ?1")
+      .run(121);
+
+    assert.equal(buffer.sweepExpired(), 1);
+    assert.equal(buffer.claim(10).ids.length, 1, "claimable again");
+  } finally {
+    buffer.close();
+  }
+});
+
+/** Releasing frees this holder's rows and leaves everyone else's alone. */
+test("releaseAll frees only this holder's rows", async () => {
+  const buffer = await EventBuffer.inMemory();
+  try {
+    buffer.enqueueAll(Array.from({ length: 4 }, (_, n) => logEvent("r", n)));
+
+    buffer.setTokenForTest("aaaa");
+    buffer.claim(2);
+    buffer.setTokenForTest("bbbb");
+    buffer.claim(2);
+
+    buffer.releaseAll();
+
+    // Only bbbb's two came back.
+    assert.equal(buffer.claim(10).ids.length, 2);
+  } finally {
+    buffer.close();
+  }
+});
+
+/**
+ * Older than the server's acceptance window, so it could never be delivered — it
+ * would sit at the head of the queue being refused as `bad_request`, which is not
+ * retryable.
+ */
+test("events too old to be accepted are evicted", async () => {
+  const buffer = await EventBuffer.inMemory();
+  try {
+    insertAged(buffer, LOG, 8 * 24 * 3600, 10);
+    insertAged(buffer, LOG, 60, 10);
+
+    assert.equal(buffer.evict(), 1);
+    assert.equal(buffer.pending(), 1);
+    assert.equal(buffer.droppedEvents(), 1);
+  } finally {
+    buffer.close();
+  }
+});
+
+/**
+ * The one rule that makes a bounded buffer survivable: a flood of log lines must
+ * not take the events that say a run started and ended.
+ */
+test("eviction drops log rows and never lifecycle rows", async () => {
+  const buffer = await EventBuffer.inMemory();
+  try {
+    insertAged(buffer, INIT, 60, 10);
+    // Past MAX_ROWS (100,000) by enough to force a trim.
+    const rows = Array.from({ length: 100_050 }, () => logEvent("r", 0));
+    buffer.enqueueAll(rows);
+    insertAged(buffer, FINISHED, 60, 10);
+
+    const dropped = buffer.evict();
+    assert.ok(dropped >= 50, `expected the overflow to be trimmed, got ${dropped}`);
+
+    const lifecycle = buffer
+      .connectionForTest()
+      .prepare("SELECT count(*) AS n FROM outbox WHERE status <> 'log'")
+      .get();
+    assert.equal(lifecycle?.n, 2, "init and finished must survive");
+  } finally {
+    buffer.close();
+  }
+});
+
+/** Nothing to do on a healthy buffer, and nothing claimed about it. */
+test("eviction of a healthy buffer drops nothing", async () => {
+  const buffer = await EventBuffer.inMemory();
+  try {
+    buffer.enqueueAll([logEvent("r", 0)]);
+    assert.equal(buffer.evict(), 0);
+    assert.equal(buffer.pending(), 1);
+    assert.equal(buffer.droppedEvents(), 0);
+  } finally {
+    buffer.close();
   }
 });

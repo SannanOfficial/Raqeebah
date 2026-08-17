@@ -73,12 +73,17 @@ ldd target/x86_64-unknown-linux-musl/debug/raqeebah   # must find no shared libr
 shellcheck website/public/install.sh
 ```
 
-**The JavaScript is not in CI, so it is on you.** If you touched any of it:
+**Only the Rust is in CI, so everything else is on you.** If you touched any of
+it:
 
 ```bash
 cd website   && npm run lint && npm run build
 cd dashboard && npm run check          # lint, tsc --noEmit, and the design invariants
 cd sdks/node && npm run check          # lint, tsc --noEmit, and node --test
+
+cd sdks/python
+python -m venv .venv && . .venv/bin/activate && pip install -e ".[dev]"
+ruff check . && ruff format --check . && pytest
 ```
 
 For `sdks/node`, also `npm run build` if you changed the shape of the package —
@@ -92,7 +97,8 @@ actually load, which nothing else catches.
 | `crates/core` | The half of a sender that has nothing to do with where events come from: the buffer, batching, signing, transport. Blocking, no tokio. Shared by the CLI and the SDK. |
 | `crates/cli` | The `raqeebah` binary — `run`, `watch`, `init`. Client-side; it sits beside your code, not on the server. |
 | `crates/sdk` | The `raqeebah-sdk` library. Async, built on the same buffer and sender the CLI uses. Runnable demos in `crates/sdk/examples/`. |
-| `sdks/node` | `@raqeebah/sdk`, the same SDK for Node.js. No `crates/core` to share, so it carries its own port of the buffer, batching, signing and transport — held to the same wire behaviour by a signing vector both sides test against. Runnable demos in `sdks/node/examples/`. |
+| `sdks/node` | `@raqeebah/sdk`, the same SDK for Node.js. No `crates/core` to share, so it carries its own port of the buffer, batching, signing and transport — held to the same wire behaviour by a signing vector all three SDKs test against. Runnable demos in `sdks/node/examples/`. |
+| `sdks/python` | `raqeebah-sdk`, the same SDK for Python. Synchronous, which is what `crates/core` already is — so it needs no worker thread, and a producer commits on its own thread as `crates/cli` does. Its own port of the same pieces, and no runtime dependencies. Runnable demos in `sdks/python/examples/`. |
 | `crates/server` | The `raqeebah-server` binary and the library its integration tests drive in process. Migrations in `crates/server/migrations/`, applied by hand — the server deliberately does not apply its own. |
 | `dashboard/` | The operator UI. Next.js. |
 | `website/` | The public site and `install.sh`. Next.js. |
@@ -104,7 +110,7 @@ palette, the theming and contrast rules, the layout and motion budget, and the
 invariants that are easy to break by tidying. Both front ends also have a
 `CLAUDE.md` worth reading first.
 
-Three things that are load-bearing and easy to break by accident:
+Four things that are load-bearing and easy to break by accident:
 
 - **Migrations that have been applied are never edited.** sqlx checksums drift
   silently. Add a new migration file instead.
@@ -116,12 +122,20 @@ Three things that are load-bearing and easy to break by accident:
   `crates/cli` and `crates/server`. The server verifies signatures the core
   produces; a version that drifts on one side only fails at runtime.
 
-- **The signing scheme now has a second implementation.** `sdks/node` computes
-  the same HMAC from the same message, and nothing but a test says so. Both
-  sides pin the same frozen vector — `crates/core/src/signing.rs` and
-  `sdks/node/test/signing.test.ts` — and `website/src/app/docs/api/page.tsx`
-  publishes it. Changing the construction means changing all four together, or
-  one client starts failing every request with `bad_signature`.
+- **The signing scheme now has three implementations.** `sdks/node` and
+  `sdks/python` each compute the same HMAC from the same message, and nothing
+  but a test says so. All three pin the same frozen vector —
+  `crates/core/src/signing.rs`, `sdks/node/test/signing.test.ts` and
+  `sdks/python/tests/test_signing.py` — and
+  `website/src/app/docs/api/page.tsx` publishes it. Changing the construction
+  means changing all five together, or a client starts failing every request
+  with `bad_signature`.
+
+- **The buffer file is a contract between those same three.** All of them write
+  `{service_id}.db` with the schema in `crates/core/src/buffer.rs`, so a service
+  that switches SDKs still delivers whatever the previous one had waiting. A
+  column renamed on one side only makes the file unreadable to the other two;
+  `sdks/python/tests/test_buffer.py` pins the shape against that.
 
 ## Commits
 

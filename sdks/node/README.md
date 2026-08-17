@@ -173,13 +173,6 @@ and what was chosen:
 - **There is no `Disconnected` error.** Rust has one for a worker thread that
   died; the worker here is a queue on the event loop, and a variant nobody can
   ever catch would be worse than its absence.
-- **`Retry-After` is ignored**, as it is in Rust — the backoff is already
-  jittered and capped at a minute. Honouring it belongs in its own change, to
-  both SDKs at once.
-- **The buffer is not swept or evicted.** Like the Rust SDK, this one opens the
-  outbox and drains it; the age and size trimming that `crates/core` also
-  provides is only wired up in the CLI. Rows claimed by a process that died
-  before releasing them are not reclaimed by the next start in either SDK.
 
 The on-disk buffer is the same format and the same `{service_id}.db` name as the
 Rust SDK's, so a service that switches from one to the other still delivers

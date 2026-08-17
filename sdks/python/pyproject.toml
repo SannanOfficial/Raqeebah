@@ -1,0 +1,62 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "raqeebah-sdk"
+version = "0.1.0"
+description = "Send events to Raqeebah from inside your application: trackers around functions, and a logging hook"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.10"
+keywords = ["raqeebah", "logging", "observability", "monitoring"]
+classifiers = [
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Topic :: System :: Logging",
+    "Topic :: System :: Monitoring",
+    "Typing :: Typed",
+]
+
+# Deliberately empty, and worth keeping that way. This is dropped into other
+# people's processes, where a dependency of ours is a version constraint on
+# them. Everything needed is in the standard library: sqlite3, hmac, hashlib,
+# uuid, http.client, json, threading, logging.
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.14"]
+
+[project.urls]
+Homepage = "https://raqeebah.syedsannan.com/docs/python"
+Documentation = "https://raqeebah.syedsannan.com/docs/python"
+Repository = "https://github.com/SannanOfficial/Raqeebah"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/raqeebah"]
+
+[tool.ruff]
+line-length = 88
+target-version = "py310"
+src = ["src", "tests", "examples"]
+
+[tool.ruff.lint]
+select = [
+    "E",    # pycodestyle
+    "F",    # pyflakes
+    "I",    # import sorting
+    "UP",   # pyupgrade
+    "B",    # bugbear
+    "SIM",  # simplify
+    "RUF",
+]
+
+[tool.ruff.lint.per-file-ignores]
+# The examples are read as much as run, and their comments are the point.
+"examples/*" = ["E501"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# A warning from this package is a defect in it, so the suite must not be able
+# to pass while emitting one.
+filterwarnings = ["error"]

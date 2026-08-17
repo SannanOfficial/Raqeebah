@@ -19,6 +19,13 @@ impl Reporter for Stderr {
         eprintln!("raqeebah: the server rejected one event and it was dropped: {e}");
     }
 
+    fn evicted(&self, count: u64) {
+        eprintln!(
+            "raqeebah: {count} buffered event(s) were too old or too many to keep, \
+             and were discarded."
+        );
+    }
+
     fn failing(&self, trouble: Trouble, message: &str) {
         match trouble {
             Trouble::Throttled => eprintln!(

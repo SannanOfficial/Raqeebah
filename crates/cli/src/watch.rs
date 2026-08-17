@@ -93,7 +93,12 @@ pub fn execute(args: Watch) -> Result<i32> {
 
     let buffer = Buffer::open(&config::buffer_dir()?, credentials.service_id)?;
     buffer.sweep_expired()?;
-    buffer.evict()?;
+    // Said out loud, as `run` says it. Discarding the count here meant `watch`
+    // dropped events in silence while the other subcommand reported them.
+    let evicted = buffer.evict()?;
+    if evicted > 0 {
+        eprintln!("raqeebah: {evicted} buffered events were too old to send and were discarded.");
+    }
 
     let state_key = format!("watch:{}", args.file.display());
     let resumed = buffer

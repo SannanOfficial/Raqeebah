@@ -7,6 +7,7 @@ import {
   bisect,
   delayFor,
   jitter,
+  waitFor,
   type BatchSink,
   type Reporter,
   type Trouble,
@@ -22,6 +23,7 @@ class Recording implements Reporter {
 
   bufferFailed(): void {}
   discarded(): void {}
+  evicted(): void {}
   failing(_trouble: Trouble, _message: string): void {
     this.failingCount += 1;
   }
@@ -31,6 +33,40 @@ class Recording implements Reporter {
   fatal(): void {}
   flushTimeout(): void {}
 }
+
+/**
+ * The server's answer beats the guess.
+ *
+ * Without a hint the wait is drawn from `[0, delayFor(attempt)]`, which on the
+ * first attempt averages a quarter of a second — far less than a server asking
+ * for five. Honouring the header is what stops a throttled sender returning
+ * before the bucket has refilled.
+ */
+test("a Retry-After is honoured as a floor", () => {
+  for (let i = 0; i < 50; i++) {
+    const waited = waitFor(0, 5);
+    assert.ok(waited >= 5_000, `waited ${waited}ms, less than the server asked for`);
+    // And not much more: it is the server's figure plus a spread, not a figure
+    // of our own.
+    assert.ok(waited <= 5_000 + BASE_BACKOFF_MS);
+  }
+});
+
+/**
+ * Two hosts told the same thing must not come back in the same instant, which is
+ * the whole reason the backoff is jittered at all.
+ */
+test("a Retry-After still spreads a fleet", () => {
+  const first = waitFor(0, 2);
+  assert.ok(Array.from({ length: 100 }, () => waitFor(0, 2)).some((d) => d !== first));
+});
+
+/** The exponent still governs when the server has said nothing. */
+test("without a hint the wait is the old backoff", () => {
+  for (let attempt = 0; attempt < 8; attempt++) {
+    assert.ok(waitFor(attempt, undefined) <= delayFor(attempt));
+  }
+});
 
 test("backoff grows and stops growing", () => {
   assert.equal(delayFor(0), BASE_BACKOFF_MS);

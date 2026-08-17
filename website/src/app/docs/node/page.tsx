@@ -240,6 +240,7 @@ const logger = winston.createLogger({
 class MyReporter implements Reporter {
   bufferFailed(message: string) { … }
   discarded(error: ServerError) { … }
+  evicted(count: number) { … }
   failing(trouble: Trouble, message: string) { … }
   recovered() { … }
   fatal(error: ServerError) { … }
@@ -265,6 +266,13 @@ await Raqeebah.connect({ server, serviceId, apiKey, reporter: new MyReporter() }
             One event the server will never accept, dropped so the queue can
             move. The alternative is one malformed event wedging everything
             behind it.
+          </Ref>
+          <Ref name="evicted(number)">
+            Events dropped to keep the buffer inside its age and size bounds —
+            older than the server would accept, or past the row and byte
+            ceilings. Not a failure; it is the buffer doing what it was built to
+            do. But it costs events, so it is never silent. Lifecycle events are
+            never evicted: they are the skeleton that makes a run legible.
           </Ref>
           <Ref name="fatal(ServerError)">
             The credential was refused. Retrying cannot fix a wrong or revoked
@@ -310,8 +318,12 @@ await Raqeebah.connect({ server, serviceId, apiKey, reporter: new MyReporter() }
 
       <Section id="differences" title="Where it differs from Rust">
         <P>
-          Everything above behaves the same in both SDKs. These are the places
-          the language forced a choice.
+          Everything above behaves the same in all three SDKs — Rust, this one,
+          and{" "}
+          <Link href="/docs/python" className="rq-link underline">
+            Python
+          </Link>
+          . These are the places the language forced a choice.
         </P>
         <Refs>
           <Ref name="No panicked flag">

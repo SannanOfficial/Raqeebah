@@ -171,7 +171,8 @@ export default function Page() {
           sustained with a 20,000-event burst by default — and a service past
           that is answered <Mono>429</Mono> with a <Mono>Retry-After</Mono>,
           which is retryable: the events stay buffered and go out as the bucket
-          refills.
+          refills. The SDKs wait exactly as long as it asks rather than guessing,
+          so a throttled sender is still lossless and is not asked twice.
         </P>
       </Section>
     </DocsPage>

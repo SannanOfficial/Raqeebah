@@ -3,7 +3,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
 import { RaqeebahError } from "./error.ts";
-import { serializeEvent, type Event } from "./event.ts";
+import { LOG, serializeEvent, type Event } from "./event.ts";
 
 /**
  * Named `EventBuffer` rather than `Buffer`, which is Rust's name for it.
@@ -37,6 +37,25 @@ CREATE TABLE IF NOT EXISTS meta (
 `;
 
 const DROPPED_EVENTS = "dropped_events";
+
+/**
+ * How long a claim is honoured before another process may take the rows back.
+ *
+ * Comfortably above the sender's 30-second per-attempt timeout, so a slow
+ * request is never mistaken for a dead process.
+ */
+const LEASE_SECONDS = 120;
+
+/**
+ * The server rejects timestamps more than 90 days old with `bad_request`, and
+ * `bad_request` is not retryable — such a row would sit at the head of the queue
+ * forever. Seven days keeps a wide margin and bounds how stale a delivered event
+ * can be.
+ */
+const MAX_AGE_SECONDS = 7 * 24 * 3600;
+
+const MAX_ROWS = 100_000;
+const MAX_BYTES = 256 * 1024 * 1024;
 
 /** Minimal structural types for the parts of `node:sqlite` used here. */
 interface Statement {
@@ -250,6 +269,111 @@ export class EventBuffer {
     }
   }
 
+  /** Releases everything this holder still has claimed. */
+  releaseAll(): void {
+    try {
+      this.db
+        .prepare(
+          "UPDATE outbox SET claimed_by = NULL, claimed_at = NULL WHERE claimed_by = ?1",
+        )
+        .run(this.token);
+    } catch (e) {
+      throw RaqeebahError.buffer(`could not release events: ${describe(e)}`);
+    }
+  }
+
+  /**
+   * Reclaims rows whose holder died without releasing them.
+   *
+   * This can cause a re-send: a process that delivered a batch and died before
+   * deleting the rows leaves them claimed, and whoever sweeps them sends them
+   * again. That is intended, and it is safe only because the stored payload —
+   * including its timestamp — is resent byte for byte, so the server recognises
+   * the duplicate and reports `inserted: false`.
+   */
+  sweepExpired(): number {
+    try {
+      return this.db
+        .prepare(
+          "UPDATE outbox SET claimed_by = NULL, claimed_at = NULL " +
+            "  WHERE claimed_at IS NOT NULL AND claimed_at < unixepoch() - ?1",
+        )
+        .run(LEASE_SECONDS).changes;
+    } catch (e) {
+      throw RaqeebahError.buffer(
+        `could not reclaim stale events: ${describe(e)}`,
+      );
+    }
+  }
+
+  /**
+   * Drops events too old for the server to accept, and trims the buffer to its
+   * size bounds.
+   *
+   * Returns how many were discarded. Never silent: the count goes to the
+   * `Reporter`, and the running total is kept in the buffer so a reader later
+   * sees that lines are missing rather than inferring a quiet gap.
+   */
+  evict(): number {
+    let dropped: number;
+    try {
+      dropped = this.db
+        .prepare("DELETE FROM outbox WHERE created_at < unixepoch() - ?1")
+        .run(MAX_AGE_SECONDS).changes;
+    } catch (e) {
+      throw RaqeebahError.buffer(
+        `could not evict expired events: ${describe(e)}`,
+      );
+    }
+
+    dropped += this.trimToBounds();
+
+    if (dropped > 0) this.addDropped(dropped);
+    return dropped;
+  }
+
+  /**
+   * Enforces the size bounds by discarding the oldest `log` rows.
+   *
+   * Lifecycle events are never evicted. They are tiny, at most a few per run,
+   * and they are the skeleton that makes a run legible at all — losing them to a
+   * flood of log lines would leave runs that appear never to have started or
+   * ended.
+   */
+  private trimToBounds(): number {
+    try {
+      const row = this.db
+        .prepare(
+          "SELECT count(*) AS rows, coalesce(sum(byte_len), 0) AS bytes FROM outbox",
+        )
+        .get();
+      const rows = (row?.rows as number) ?? 0;
+      const bytes = (row?.bytes as number) ?? 0;
+
+      if (rows <= MAX_ROWS && bytes <= MAX_BYTES) return 0;
+
+      const overRows = Math.max(rows - MAX_ROWS, 0);
+
+      // Deleting oldest-first until the byte total is back under the ceiling
+      // needs a running sum, which is what the window function gives us.
+      return this.db
+        .prepare(
+          "DELETE FROM outbox WHERE status = ?1 AND id IN ( " +
+            "  SELECT id FROM ( " +
+            "    SELECT id, " +
+            "           row_number() OVER (ORDER BY id) AS rank, " +
+            "           sum(byte_len) OVER (ORDER BY id DESC " +
+            "               ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS tail_bytes " +
+            "      FROM outbox WHERE status = ?1 " +
+            "  ) WHERE rank <= ?2 OR tail_bytes > ?3 " +
+            ")",
+        )
+        .run(LOG, overRows, MAX_BYTES).changes;
+    } catch (e) {
+      throw RaqeebahError.buffer(`could not trim the buffer: ${describe(e)}`);
+    }
+  }
+
   pending(): number {
     try {
       const row = this.db.prepare("SELECT count(*) AS n FROM outbox").get();
@@ -300,6 +424,16 @@ export class EventBuffer {
   /** Test-only: stands in for a second process holding the same file. */
   setTokenForTest(token: string): void {
     this.token = token;
+  }
+
+  /**
+   * Test-only: the raw connection, so a test can age a row.
+   *
+   * The public surface has no way to backdate an event, and backdating is the
+   * whole point of testing the age bound.
+   */
+  connectionForTest(): Database {
+    return this.db;
   }
 }
 

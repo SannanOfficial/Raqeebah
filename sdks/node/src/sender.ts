@@ -18,6 +18,17 @@ const DRAIN_BACKOFF_MS = 250;
 
 /** How long delivery must go untroubled before recovery is announced. */
 const RECOVERY_QUIET_MS = 5_000;
+
+/**
+ * How often the buffer is swept and trimmed while the sender is idle.
+ *
+ * The CLI does this once, at startup, because a `raqeebah run` invocation is
+ * short. A sender embedded in a service can run for months, and startup-only
+ * maintenance would leave exactly the unbounded growth the bounds exist to stop.
+ * A minute is far below the lease and the age ceiling, so nothing is ever
+ * reclaimed or dropped late for want of a pass.
+ */
+const MAINTENANCE_INTERVAL_MS = 60_000;
 const BASE_BACKOFF_MS = 500;
 const MAX_BACKOFF_MS = 60_000;
 
@@ -43,6 +54,13 @@ export interface Reporter {
   bufferFailed(message: string): void;
   /** One event the server will never accept, dropped so the queue can move. */
   discarded(error: ServerError): void;
+  /**
+   * Events dropped to keep the buffer inside its age and size bounds.
+   *
+   * Not a failure — it is the buffer doing what it was built to do — but it
+   * costs events, and an event this project drops is never dropped quietly.
+   */
+  evicted(count: number): void;
   /** Delivery has started failing. Called once per episode, not per attempt. */
   failing(trouble: Trouble, message: string): void;
   /** Delivery is working again, after a quiet period. */
@@ -209,26 +227,43 @@ type Attempt =
    */
   | { kind: "malformed"; error: ServerError }
   | { kind: "fatal"; error: ServerError }
-  | { kind: "transient"; message: string };
+  /**
+   * The rendered error, and what the server's `Retry-After` asked for. The hint
+   * is absent for a transport failure, which has no response to read a header
+   * from.
+   */
+  | { kind: "transient"; message: string; retryAfter?: number };
 
 /**
- * Worth trying again, or not. `throttled` separates "the server said slow down"
- * from "the server did not answer", which read very differently to whoever is
- * watching.
+ * Worth trying again, or not.
+ *
+ * `throttled` separates "the server said slow down" from "the server did not
+ * answer". They read very differently to whoever is watching, and they now wait
+ * differently too: only a throttle arrives with a `Retry-After`.
  */
 class SendError extends Error {
   readonly kind: "fatal" | "transient" | "throttled";
   readonly serverError: ServerError | undefined;
+  /**
+   * What the server's `Retry-After` asked for, in whole seconds.
+   *
+   * Only a throttle arrives with one, and honouring it beats guessing — so the
+   * two retryable kinds now differ in how long they wait as well as in how they
+   * read to whoever is watching.
+   */
+  readonly retryAfter: number | undefined;
 
   constructor(
     kind: "fatal" | "transient" | "throttled",
     message: string,
     serverError?: ServerError,
+    retryAfter?: number,
   ) {
     super(message);
     this.name = "SendError";
     this.kind = kind;
     this.serverError = serverError;
+    this.retryAfter = retryAfter;
   }
 }
 
@@ -267,12 +302,15 @@ export async function bisect(
       throw new SendError("fatal", attempt.error.message, attempt.error);
 
     case "transient":
-      // The wire code is on the front of the rendered error, so a throttle can
-      // be told apart from an outage without threading a second field through
-      // the bisection.
+      // The wire code is on the front of the rendered error, which is what tells
+      // a throttle from an outage. Deliberately still a string test rather than
+      // a second field: a transport failure carries no code at all, so this is
+      // the one check that classifies both without a separate path for each.
       throw new SendError(
         attempt.message.startsWith("rate_limited") ? "throttled" : "transient",
         attempt.message,
+        undefined,
+        attempt.retryAfter,
       );
 
     case "malformed": {
@@ -297,6 +335,11 @@ class Sender implements BatchSink {
   private readonly state: SenderState;
 
   private attemptCount = 0;
+  /**
+   * `undefined` until the first idle moment, so the first pass runs promptly
+   * rather than a minute in.
+   */
+  private lastMaintenance: number | undefined;
 
   constructor(
     buffer: EventBuffer,
@@ -331,6 +374,10 @@ class Sender implements BatchSink {
 
       if (claimed.ids.length === 0) {
         if (draining) return;
+        // Idle is the moment for maintenance: nothing of ours is in flight for
+        // the sweep to take back, and against an empty buffer it is two cheap
+        // statements.
+        this.maintain();
         await sleep(FLUSH_INTERVAL_MS, state.awaited);
         continue;
       }
@@ -358,7 +405,7 @@ class Sender implements BatchSink {
           e.kind === "throttled" ? "throttled" : "unreachable",
           e.message,
         );
-        await this.backoff();
+        await this.backoff(e.retryAfter);
       }
     }
   }
@@ -408,9 +455,14 @@ class Sender implements BatchSink {
           case "malformed":
             return { kind: "malformed", error: e };
           case "retry":
-            return { kind: "transient", message: e.message };
+            return {
+              kind: "transient",
+              message: e.message,
+              ...(e.retryAfter === undefined ? {} : { retryAfter: e.retryAfter }),
+            };
         }
       }
+      // A transport failure: no response, so no hint.
       return { kind: "transient", message: describe(e) };
     }
   }
@@ -429,6 +481,35 @@ class Sender implements BatchSink {
     this.reporter.discarded(error);
   }
 
+  /**
+   * Reclaims rows a dead holder left claimed, and trims the buffer to its age
+   * and size bounds.
+   *
+   * Failures here are swallowed on purpose. This is housekeeping on an idle
+   * sender, and a buffer that has genuinely broken will say so through the next
+   * `claim`, which is where the sender stops. Turning a failed sweep into that
+   * same stop would take a working sender down for a maintenance pass it did not
+   * need.
+   */
+  private maintain(): void {
+    const now = Date.now();
+    if (
+      this.lastMaintenance !== undefined &&
+      now - this.lastMaintenance < MAINTENANCE_INTERVAL_MS
+    ) {
+      return;
+    }
+    this.lastMaintenance = now;
+
+    let evicted = 0;
+    this.quietly(() => {
+      this.buffer.sweepExpired();
+      evicted = this.buffer.evict();
+    });
+
+    if (evicted > 0) this.reporter.evicted(evicted);
+  }
+
   private release(ids: readonly number[]): void {
     this.quietly(() => this.buffer.nack(ids));
   }
@@ -441,10 +522,15 @@ class Sender implements BatchSink {
    * immediately here turns the drain into a spin: against a refused connection,
    * which fails instantly, that burns the whole flush window doing nothing.
    */
-  private async backoff(): Promise<void> {
+  private async backoff(retryAfter?: number): Promise<void> {
     const state = this.state;
-    const delay = jitter(delayFor(this.attemptCount));
-    this.attemptCount += 1;
+    const delay = waitFor(this.attemptCount, retryAfter);
+
+    // Only the guess escalates. When the server has named a time, growing the
+    // exponent on top of it would answer a later refusal with a minute's wait
+    // after being asked for a second — overriding the thing this reads the
+    // header to respect.
+    if (retryAfter === undefined) this.attemptCount += 1;
 
     const deadline = Date.now() + delay;
 
@@ -474,6 +560,21 @@ class Sender implements BatchSink {
       /* reported by the next claim, which is where it stops the sender */
     }
   }
+}
+
+/**
+ * How long to wait before the next attempt.
+ *
+ * Without a hint this is the old behaviour: an exponential delay drawn down by
+ * full jitter. With one, the server has said precisely when to come back, so
+ * that figure is honoured as a floor and the jitter shrinks to a spread on top
+ * of it — enough that a fleet given the same answer does not return in lockstep,
+ * small enough that it is still the wait that was asked for.
+ */
+export function waitFor(attempt: number, retryAfter?: number): number {
+  return retryAfter === undefined
+    ? jitter(delayFor(attempt))
+    : retryAfter * 1000 + jitter(BASE_BACKOFF_MS);
 }
 
 export function delayFor(attempt: number): number {

@@ -84,6 +84,13 @@ export class DefaultReporter implements Reporter {
     );
   }
 
+  evicted(count: number): void {
+    console.error(
+      `raqeebah: ${count} buffered event(s) were too old or too many to keep, ` +
+        "and were discarded.",
+    );
+  }
+
   failing(trouble: Trouble, message: string): void {
     console.error(
       trouble === "throttled"

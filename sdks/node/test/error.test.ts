@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { ServerError, classify } from "../src/error.ts";
-import { parseError, summarise } from "../src/transport.ts";
+import { parseError, parseRetryAfter, summarise } from "../src/transport.ts";
 
 test("credential failures are fatal", () => {
   for (const code of [
@@ -82,4 +82,45 @@ test("a long error page is summarised", () => {
   assert.ok(summarise(html).length < 400);
   assert.ok(summarise(html).endsWith("…"));
   assert.equal(summarise("   "), "the server returned no explanation");
+});
+
+/** The server sends whole seconds, so that is what is read. */
+test("a Retry-After in seconds is read", () => {
+  assert.equal(parseRetryAfter("7"), 7);
+  assert.equal(parseRetryAfter("  7  "), 7);
+  assert.equal(parseRetryAfter("1"), 1);
+  assert.equal(
+    parseError(429, '{"error":"rate_limited","message":"slow down"}', 3)
+      .retryAfter,
+    3,
+  );
+});
+
+/**
+ * HTTP also permits a date, and a proxy in front may send one. Guessing at it
+ * would be worse than having no hint: the sender's own backoff is a sound
+ * fallback, and a misparsed date is not.
+ */
+test("anything that is not whole seconds is ignored", () => {
+  for (const header of [
+    "Wed, 21 Oct 2026 07:28:00 GMT",
+    "",
+    "soon",
+    "-5",
+    "1.5",
+    "1s",
+    "0x10",
+  ]) {
+    assert.equal(parseRetryAfter(header), undefined, JSON.stringify(header));
+  }
+  assert.equal(parseRetryAfter(null), undefined);
+});
+
+/**
+ * A broken or hostile intermediary must not be able to park a sender for hours
+ * by answering with one large number.
+ */
+test("an absurd Retry-After is clamped", () => {
+  assert.equal(parseRetryAfter("86400"), 60);
+  assert.equal(parseRetryAfter("999999999999"), 60);
 });
