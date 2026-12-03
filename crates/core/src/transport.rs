@@ -1,7 +1,9 @@
 use crate::error::{CoreError, Result, ServerError};
 use crate::signing;
 use serde::de::DeserializeOwned;
+use std::sync::Arc;
 use std::time::Duration;
+use ureq::tls::{TlsConfig, TlsProvider};
 use uuid::Uuid;
 
 /// Bounds the gap between signing a request and the server reading its
@@ -21,9 +23,31 @@ pub struct Credential {
     pub hmac_key: String,
 }
 
+/// The provider every connection is made with.
+///
+/// Passed to ureq explicitly rather than installed as the process default.
+/// This crate is linked into other people's applications through the SDK, and
+/// a process-wide default is theirs to set, not a library's — while leaving it
+/// to whatever default happens to exist would let another dependency decide
+/// whether these connections are post-quantum.
+///
+/// With `prefer-post-quantum` the first group offered, and the one a key share
+/// is sent for, is X25519MLKEM768: X25519 and ML-KEM-768 combined, so the
+/// session key holds unless both are broken. A server that has no ML-KEM falls
+/// back to plain X25519 in the same handshake.
+fn crypto_provider() -> Arc<rustls::crypto::CryptoProvider> {
+    Arc::new(rustls::crypto::aws_lc_rs::default_provider())
+}
+
 impl Transport {
     pub fn new(base_url: &str) -> Self {
         let config = ureq::Agent::config_builder()
+            .tls_config(
+                TlsConfig::builder()
+                    .provider(TlsProvider::Rustls)
+                    .unversioned_rustls_crypto_provider(crypto_provider())
+                    .build(),
+            )
             .timeout_global(Some(TOTAL_TIMEOUT))
             .timeout_connect(Some(CONNECT_TIMEOUT))
             // A non-2xx carries the error envelope that decides whether to
@@ -274,6 +298,16 @@ mod tests {
         assert_eq!(parse_retry_after(Some("4294967295")), Some(60));
         // Past the range of the type entirely, so it does not parse at all.
         assert_eq!(parse_retry_after(Some("99999999999999999999")), None);
+    }
+
+    /// The whole reason for the provider. If a dependency bump or a feature
+    /// change quietly put a classical group back in front, nothing else would
+    /// fail: connections would keep working, only without the property.
+    #[test]
+    fn the_post_quantum_key_exchange_is_offered_first() {
+        let provider = crypto_provider();
+        let first = provider.kx_groups.first().expect("no key exchange groups");
+        assert_eq!(first.name(), rustls::NamedGroup::X25519MLKEM768);
     }
 
     #[test]

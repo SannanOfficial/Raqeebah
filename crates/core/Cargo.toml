@@ -21,11 +21,28 @@ hex = "0.4.3"
 # three-way invariant: this crate, the CLI through it, and crates/server.
 hmac = "0.13.0"
 rusqlite = { version = "0.37", features = ["bundled"] }
+# The TLS crypto provider, named here because the choice decides whether a
+# connection is post-quantum. `ring`, which ureq's `rustls` feature selects, has
+# no ML-KEM at all; aws-lc-rs does, and `prefer-post-quantum` puts the hybrid
+# X25519MLKEM768 key exchange first. Everything a collector sends is a log line
+# someone may be recording now to decrypt later, so that is the exchange worth
+# having. The cost is a C toolchain at build time, which rusqlite's `bundled`
+# already requires.
+rustls = { version = "0.23.27", default-features = false, features = [
+    "aws_lc_rs",
+    "prefer-post-quantum",
+    "std",
+    "tls12",
+] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.151"
 sha2 = "0.11.0"
+# `rustls-no-provider`, not `rustls`: the latter turns on ring, and a second
+# provider in the build is how the wrong one ends up negotiating. The provider
+# is handed over explicitly in `transport.rs`.
 ureq = { version = "3.1", default-features = false, features = [
-    "rustls",
+    "rustls-no-provider",
+    "rustls-webpki-roots",
     "json",
 ] }
 uuid = { version = "1.24.0", features = ["v4", "serde"] }

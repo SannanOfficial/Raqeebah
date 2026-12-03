@@ -163,6 +163,7 @@ pub mod audit;
 pub mod auth;
 pub mod capabilities;
 pub mod chain;
+pub mod countersign;
 pub mod db;
 pub mod embed_worker;
 pub mod embedder;

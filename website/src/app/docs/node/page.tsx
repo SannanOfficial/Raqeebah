@@ -38,6 +38,14 @@ npm install /path/to/Raqeebah/sdks/node`}
           whole of it. The package ships both ESM and CommonJS.
         </P>
         <P>
+          TLS is Node&rsquo;s own. Where Node is built on OpenSSL 3.5 or later,
+          connections use a{" "}
+          <Link href="/docs/integrity#post-quantum" className="rq-link underline">
+            post-quantum key exchange
+          </Link>
+          ; <Mono>node -p process.versions.openssl</Mono> prints the version.
+        </P>
+        <P>
           Two subpath imports carry the logging hooks, which is what the Rust
           crate&rsquo;s optional features do there. Neither is needed for runs
           and tracking, and importing the package pulls in neither.

@@ -282,6 +282,15 @@ impl TestServer {
         });
     }
 
+    /// The one-time countersigning `main.rs` runs at startup, against this
+    /// server's own key and integrity store.
+    pub async fn countersign(&self) -> server::countersign::Outcome {
+        let state = self.state();
+        server::countersign::run_once(&self.pool, &state.integrity, &state.signer)
+            .await
+            .expect("countersigning failed")
+    }
+
     /// Starts the embedding worker.
     ///
     /// Separate from construction so a test can write events *before* the

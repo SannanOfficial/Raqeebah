@@ -23,6 +23,10 @@ Python 3.10 or later. **No runtime dependencies** — `sqlite3`, `hmac`,
 `hashlib`, `uuid`, `http.client` and `logging` are the whole of it, so nothing
 this package needs can conflict with anything yours does.
 
+TLS is the interpreter's `ssl` module. Where that is OpenSSL 3.5 or later
+(`python -c "import ssl; print(ssl.OPENSSL_VERSION)"`), connections use the
+hybrid post-quantum `X25519MLKEM768` key exchange when the server offers it.
+
 ## Use it
 
 ```python

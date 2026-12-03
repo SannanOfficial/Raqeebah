@@ -1,7 +1,8 @@
 use server::environment::{Environment, RepairMode};
 use server::{ServerState, app, capabilities, db, login, partitions, ratelimit, sessions};
 use server::{
-    embed_worker, embedder, integrity, live, repair, shutdown, signer_worker, signing, users,
+    countersign, embed_worker, embedder, integrity, live, repair, shutdown, signer_worker, signing,
+    users,
 };
 use std::io::{IsTerminal, Write};
 use std::sync::Arc;
@@ -87,10 +88,24 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let signer = signing::load_or_create(std::path::Path::new(&config.signing_key_path))?;
-    tracing::info!(key_id = %signer.key_id(), "signing key ready");
+    tracing::info!(
+        key_id = %signer.key_id(),
+        pq_key_id = %signer.pq_key_id(),
+        "signing keys ready"
+    );
 
     let integrity = integrity::IntegrityStore::open(&config.integrity_store_path).await?;
     integrity::reconcile(&integrity, &db_connection).await?;
+
+    // Before the signing worker exists and before the listener binds: it also
+    // refuses to start against a schema that cannot hold a post-quantum
+    // signature, and that has to be known before anything is written.
+    //
+    // Through `to_string` because a boxed error is printed with `Debug` on the
+    // way out of `main`, and the variant's name is not the instruction.
+    countersign::run_once(&db_connection, &integrity, &signer)
+        .await
+        .map_err(|e| e.to_string())?;
 
     let (controller, shutdown) = shutdown::channel();
 

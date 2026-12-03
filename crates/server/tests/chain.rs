@@ -259,6 +259,304 @@ async fn a_signature_from_an_unknown_key_is_detected() {
     server.finish().await;
 }
 
+/// Every checkpoint is signed twice, and the second signature is a real
+/// ML-DSA-65 one rather than a column that happens to be populated.
+#[tokio::test]
+async fn every_checkpoint_carries_a_post_quantum_signature() {
+    let Some(mut server) = TestServer::start().await else {
+        return;
+    };
+    let creds = seeded_chain(&mut server).await;
+
+    let rows: Vec<(Option<Vec<u8>>, Option<String>)> = sqlx::query_as(
+        "SELECT pq_signature, pq_public_key_id FROM chain_signatures WHERE service_id = $1",
+    )
+    .bind(creds.service_id)
+    .fetch_all(&server.pool)
+    .await
+    .expect("could not read the signatures");
+
+    assert!(!rows.is_empty(), "the chain was never signed");
+
+    for (signature, key_id) in rows {
+        assert_eq!(
+            signature
+                .expect("a checkpoint has no ML-DSA signature")
+                .len(),
+            3309,
+            "not the length of an ML-DSA-65 signature"
+        );
+        assert!(
+            key_id
+                .expect("a checkpoint has no ML-DSA key id")
+                .starts_with("ml-dsa-65:")
+        );
+    }
+
+    server.finish().await;
+}
+
+/// The downgrade. Someone able to forge Ed25519 has no reason to forge ML-DSA
+/// as well if leaving it out is accepted — so leaving it out must not be.
+#[tokio::test]
+async fn stripping_the_post_quantum_signature_is_detected() {
+    let Some(mut server) = TestServer::start().await else {
+        return;
+    };
+    let creds = seeded_chain(&mut server).await;
+    let cookie = session(&server, "verifier@example.com").await;
+
+    sqlx::query(
+        "UPDATE chain_signatures SET pq_signature = NULL, pq_public_key_id = NULL \
+          WHERE service_id = $1",
+    )
+    .bind(creds.service_id)
+    .execute(&server.pool)
+    .await
+    .expect("could not tamper");
+
+    let report = server
+        .get_as(&format!("/verify/{}", creds.service_id), &cookie)
+        .await
+        .json();
+
+    assert_eq!(report["verified"], false);
+    assert!(
+        kinds(&report).contains(&"missing_post_quantum_signature"),
+        "expected a missing post-quantum signature, got {:?}",
+        kinds(&report)
+    );
+
+    server.finish().await;
+}
+
+/// One flipped bit, in a signature that is otherwise the right shape and sits
+/// beside an Ed25519 signature that still verifies.
+#[tokio::test]
+async fn an_altered_post_quantum_signature_is_detected() {
+    let Some(mut server) = TestServer::start().await else {
+        return;
+    };
+    let creds = seeded_chain(&mut server).await;
+    let cookie = session(&server, "verifier@example.com").await;
+
+    sqlx::query(
+        "UPDATE chain_signatures \
+            SET pq_signature = set_byte(pq_signature, 7, get_byte(pq_signature, 7) # 1) \
+          WHERE service_id = $1",
+    )
+    .bind(creds.service_id)
+    .execute(&server.pool)
+    .await
+    .expect("could not tamper");
+
+    let report = server
+        .get_as(&format!("/verify/{}", creds.service_id), &cookie)
+        .await
+        .json();
+
+    assert_eq!(report["verified"], false);
+    assert_eq!(
+        kinds(&report),
+        vec!["invalid_post_quantum_signature"],
+        "the Ed25519 signature was untouched, so this should be the only finding"
+    );
+
+    server.finish().await;
+}
+
+#[tokio::test]
+async fn a_post_quantum_signature_from_an_unknown_key_is_detected() {
+    let Some(mut server) = TestServer::start().await else {
+        return;
+    };
+    let creds = seeded_chain(&mut server).await;
+    let cookie = session(&server, "verifier@example.com").await;
+
+    sqlx::query(
+        "UPDATE chain_signatures SET pq_public_key_id = 'ml-dsa-65:deadbeef' \
+          WHERE service_id = $1",
+    )
+    .bind(creds.service_id)
+    .execute(&server.pool)
+    .await
+    .expect("could not tamper");
+
+    let report = server
+        .get_as(&format!("/verify/{}", creds.service_id), &cookie)
+        .await
+        .json();
+
+    assert_eq!(report["verified"], false);
+    assert!(
+        findings(&report).iter().any(|f| {
+            f["kind"] == "unknown_signing_key" && f["public_key_id"] == "ml-dsa-65:deadbeef"
+        }),
+        "expected the unknown ML-DSA key to be named, got {report}"
+    );
+
+    server.finish().await;
+}
+
+/// Puts a chain's checkpoints back to how an earlier version of the server left
+/// them: an Ed25519 signature and nothing else.
+async fn strip_post_quantum_signatures(server: &TestServer) {
+    for table in ["chain_signatures", "audit_signatures"] {
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "UPDATE {table} SET pq_signature = NULL, pq_public_key_id = NULL"
+        )))
+        .execute(&server.pool)
+        .await
+        .expect("could not strip the signatures");
+    }
+}
+
+/// The upgrade path, on both chains: checkpoints that predate ML-DSA are
+/// countersigned on the first start, and verify afterwards.
+#[tokio::test]
+async fn checkpoints_from_before_the_upgrade_are_countersigned() {
+    let Some(mut server) = TestServer::start().await else {
+        return;
+    };
+    let creds = seeded_chain(&mut server).await;
+    let cookie = session(&server, "verifier@example.com").await;
+
+    // Registering a service is an administrative act, so it lands on the audit
+    // chain and gives that chain a checkpoint of its own.
+    let response = server
+        .post_json_as(
+            "/services/register",
+            &cookie,
+            r#"{"project_name":"acme","process_name":"ledger"}"#,
+        )
+        .await;
+    assert_eq!(response.status, 200, "{}", response.body);
+    server.flush_signatures().await;
+
+    strip_post_quantum_signatures(&server).await;
+
+    let before = server.get_as("/verify/audit", &cookie).await.json();
+    assert!(
+        kinds(&before).contains(&"missing_post_quantum_signature"),
+        "the audit chain should report its stripped checkpoint, got {:?}",
+        kinds(&before)
+    );
+
+    match server.countersign().await {
+        server::countersign::Outcome::Done {
+            countersigned,
+            rejected,
+        } => {
+            assert!(countersigned >= 2, "one checkpoint on each chain at least");
+            assert_eq!(rejected, 0);
+        }
+        other => panic!("expected the countersigning to run, got {other:?}"),
+    }
+
+    let events = server
+        .get_as(&format!("/verify/{}", creds.service_id), &cookie)
+        .await
+        .json();
+    assert_eq!(events["verified"], true, "findings: {:?}", kinds(&events));
+    assert!(events["signatures_checked"].as_i64().unwrap() > 0);
+
+    let audit = server.get_as("/verify/audit", &cookie).await.json();
+    assert_eq!(audit["verified"], true, "findings: {:?}", kinds(&audit));
+    assert!(audit["signatures_checked"].as_i64().unwrap() > 0);
+
+    server.finish().await;
+}
+
+/// The property that keeps countersigning from becoming a laundering service.
+///
+/// A checkpoint that turns up without an ML-DSA signature *after* the upgrade
+/// was not written by this server. If a restart quietly signed it, forging
+/// Ed25519 and waiting would be all it took to get a post-quantum signature on
+/// a rewritten chain.
+#[tokio::test]
+async fn countersigning_happens_once_and_never_again() {
+    let Some(mut server) = TestServer::start().await else {
+        return;
+    };
+    let creds = seeded_chain(&mut server).await;
+    let cookie = session(&server, "verifier@example.com").await;
+
+    assert!(matches!(
+        server.countersign().await,
+        server::countersign::Outcome::Done { .. }
+    ));
+
+    strip_post_quantum_signatures(&server).await;
+
+    assert_eq!(
+        server.countersign().await,
+        server::countersign::Outcome::AlreadyDone
+    );
+
+    let report = server
+        .get_as(&format!("/verify/{}", creds.service_id), &cookie)
+        .await
+        .json();
+
+    assert_eq!(report["verified"], false);
+    assert!(
+        kinds(&report).contains(&"missing_post_quantum_signature"),
+        "a second run must not have signed the stripped checkpoint, got {:?}",
+        kinds(&report)
+    );
+
+    server.finish().await;
+}
+
+/// An Ed25519 signature that does not verify is the one thing countersigning
+/// has to go on, so a row with a bad one gets nothing.
+#[tokio::test]
+async fn a_checkpoint_with_a_bad_signature_is_not_countersigned() {
+    let Some(mut server) = TestServer::start().await else {
+        return;
+    };
+    let creds = seeded_chain(&mut server).await;
+    let cookie = session(&server, "verifier@example.com").await;
+
+    strip_post_quantum_signatures(&server).await;
+
+    // Still 128 hex characters, so it parses as a signature and fails as one.
+    sqlx::query("UPDATE chain_signatures SET signature = repeat('0', 128) WHERE service_id = $1")
+        .bind(creds.service_id)
+        .execute(&server.pool)
+        .await
+        .expect("could not tamper");
+
+    match server.countersign().await {
+        server::countersign::Outcome::Done { rejected, .. } => {
+            assert!(rejected > 0, "the forged checkpoint was not refused")
+        }
+        other => panic!("expected the countersigning to run, got {other:?}"),
+    }
+
+    let (unsigned,): (i64,) = sqlx::query_as(
+        "SELECT count(*) FROM chain_signatures \
+          WHERE service_id = $1 AND pq_signature IS NULL",
+    )
+    .bind(creds.service_id)
+    .fetch_one(&server.pool)
+    .await
+    .expect("could not count");
+    assert!(unsigned > 0, "a forged checkpoint was countersigned");
+
+    let report = server
+        .get_as(&format!("/verify/{}", creds.service_id), &cookie)
+        .await
+        .json();
+    assert!(
+        kinds(&report).contains(&"invalid_signature"),
+        "expected the forged signature to be reported, got {:?}",
+        kinds(&report)
+    );
+
+    server.finish().await;
+}
+
 /// The property the CLI's crash recovery depends on.
 ///
 /// A wrapper that dies after delivering a batch but before recording that it

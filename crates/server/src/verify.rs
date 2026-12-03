@@ -45,6 +45,82 @@ pub enum Finding {
         sequence_number: i64,
         public_key_id: String,
     },
+    /// A checkpoint carries an Ed25519 signature and no ML-DSA one. Every
+    /// checkpoint has both once the server has started against the current
+    /// schema, so one without is either older than that and never
+    /// countersigned, or was put there by something other than this server.
+    MissingPostQuantumSignature { sequence_number: i64 },
+    /// A stored ML-DSA signature does not verify against the public key.
+    InvalidPostQuantumSignature { sequence_number: i64 },
+}
+
+/// A stored checkpoint: sequence number, signed head, the Ed25519 signature and
+/// its key id, then the ML-DSA signature and its key id.
+type StoredSignature = (i64, String, String, String, Option<Vec<u8>>, Option<String>);
+
+/// Checks every stored checkpoint against both public keys and against the
+/// chain as it stands now.
+///
+/// Shared by the event chains and the audit chain, which sign and store their
+/// heads identically.
+fn check_signatures(
+    signer: &Signer_,
+    signatures: Vec<StoredSignature>,
+    hashes_by_sequence: &[(i64, String)],
+    findings: &mut Vec<Finding>,
+) {
+    let current_key_id = signer.key_id();
+
+    for (sequence_number, signed_head, signature, public_key_id, pq_signature, pq_public_key_id) in
+        signatures
+    {
+        if public_key_id != current_key_id {
+            findings.push(Finding::UnknownSigningKey {
+                sequence_number,
+                public_key_id,
+            });
+            continue;
+        }
+
+        if !signer.verify(&signed_head, &signature) {
+            findings.push(Finding::InvalidSignature { sequence_number });
+            continue;
+        }
+
+        // Both signatures have to hold, not either. Accepting a checkpoint on
+        // Ed25519 alone would make the ML-DSA signature decorative: whoever can
+        // forge the first would simply leave the second out.
+        match (pq_signature, pq_public_key_id) {
+            (Some(pq_signature), Some(pq_public_key_id)) => {
+                if pq_public_key_id != signer.pq_key_id() {
+                    findings.push(Finding::UnknownSigningKey {
+                        sequence_number,
+                        public_key_id: pq_public_key_id,
+                    });
+                } else if !signer.verify_pq(&signed_head, &pq_signature) {
+                    findings.push(Finding::InvalidPostQuantumSignature { sequence_number });
+                }
+            }
+            _ => findings.push(Finding::MissingPostQuantumSignature { sequence_number }),
+        }
+
+        // The Ed25519 signature is valid, so the head it covers is what the
+        // server saw at that moment. If the records no longer produce that
+        // head, they changed after signing. Compared whatever the ML-DSA check
+        // found, because the two findings say different things and one must not
+        // hide the other.
+        if let Some((_, actual)) = hashes_by_sequence
+            .iter()
+            .find(|(seq, _)| *seq == sequence_number)
+            && actual != &signed_head
+        {
+            findings.push(Finding::SignatureHeadMismatch {
+                sequence_number,
+                signed_head,
+                actual_head: actual.clone(),
+            });
+        }
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -162,8 +238,9 @@ pub async fn verify_service(
         }
     }
 
-    let signatures: Vec<(i64, String, String, String)> = sqlx::query_as(
-        "SELECT sequence_number, chain_head, signature, public_key_id \
+    let signatures: Vec<StoredSignature> = sqlx::query_as(
+        "SELECT sequence_number, chain_head, signature, public_key_id, \
+                pq_signature, pq_public_key_id \
            FROM chain_signatures \
           WHERE service_id = $1 \
           ORDER BY sequence_number ASC",
@@ -173,38 +250,7 @@ pub async fn verify_service(
     .await?;
 
     let signatures_checked = signatures.len() as i64;
-    let current_key_id = signer.key_id();
-
-    for (sequence_number, signed_head, signature, public_key_id) in signatures {
-        if public_key_id != current_key_id {
-            findings.push(Finding::UnknownSigningKey {
-                sequence_number,
-                public_key_id,
-            });
-            continue;
-        }
-
-        if !signer.verify(&signed_head, &signature) {
-            findings.push(Finding::InvalidSignature { sequence_number });
-            continue;
-        }
-
-        // The signature is valid, so the head it covers is what the server
-        // saw at that moment. If the events no longer produce that head, they
-        // changed after signing.
-        if let Some((_, actual)) = hashes_by_sequence
-            .iter()
-            .find(|(seq, _)| *seq == sequence_number)
-        {
-            if actual != &signed_head {
-                findings.push(Finding::SignatureHeadMismatch {
-                    sequence_number,
-                    signed_head,
-                    actual_head: actual.clone(),
-                });
-            }
-        }
-    }
+    check_signatures(signer, signatures, &hashes_by_sequence, &mut findings);
 
     if let Some(checkpoint) = integrity.get(&service_id.to_string()).await.ok().flatten() {
         if checkpoint.sequence_number > previous_sequence {
@@ -332,43 +378,16 @@ pub async fn verify_audit_log(pg: &PgPool, signer: &Signer_) -> ApiResult<AuditV
         }
     }
 
-    let signatures: Vec<(i64, String, String, String)> = sqlx::query_as(
-        "SELECT sequence_number, chain_head, signature, public_key_id \
+    let signatures: Vec<StoredSignature> = sqlx::query_as(
+        "SELECT sequence_number, chain_head, signature, public_key_id, \
+                pq_signature, pq_public_key_id \
            FROM audit_signatures ORDER BY sequence_number ASC",
     )
     .fetch_all(pg)
     .await?;
 
     let signatures_checked = signatures.len() as i64;
-    let current_key_id = signer.key_id();
-
-    for (sequence_number, signed_head, signature, public_key_id) in signatures {
-        if public_key_id != current_key_id {
-            findings.push(Finding::UnknownSigningKey {
-                sequence_number,
-                public_key_id,
-            });
-            continue;
-        }
-
-        if !signer.verify(&signed_head, &signature) {
-            findings.push(Finding::InvalidSignature { sequence_number });
-            continue;
-        }
-
-        if let Some((_, actual)) = hashes_by_sequence
-            .iter()
-            .find(|(seq, _)| *seq == sequence_number)
-        {
-            if actual != &signed_head {
-                findings.push(Finding::SignatureHeadMismatch {
-                    sequence_number,
-                    signed_head,
-                    actual_head: actual.clone(),
-                });
-            }
-        }
-    }
+    check_signatures(signer, signatures, &hashes_by_sequence, &mut findings);
 
     Ok(AuditVerificationReport {
         entries_checked,

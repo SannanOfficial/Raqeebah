@@ -24,6 +24,10 @@ Node 22.5 or later, for `node:sqlite`. On 22.5 to 23.3 that builtin is behind
 `--experimental-sqlite`; from 23.4 it needs no flag. No runtime dependencies —
 `node:crypto`, `node:sqlite` and the global `fetch` are the whole of it.
 
+TLS is Node's own. On a Node built with OpenSSL 3.5 or later
+(`node -p process.versions.openssl`), connections use the hybrid post-quantum
+`X25519MLKEM768` key exchange when the server offers it.
+
 ## Use it
 
 ```ts
