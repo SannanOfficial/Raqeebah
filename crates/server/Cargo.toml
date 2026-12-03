@@ -28,6 +28,12 @@ ed25519-dalek = "3.0.0"
 getrandom = "0.4.3"
 hex = "0.4.3"
 hmac = "0.13.0"
+# The post-quantum half of every checkpoint signature, beside Ed25519. Same
+# RustCrypto line as the rest of the tree, so it shares `signature`, `sha3` and
+# `hybrid-array` rather than bringing a second copy of each. `pkcs8` and the
+# RNG are off: the key is derived from the seed already on disk and signing is
+# the deterministic variant, so neither is ever reached.
+ml-dsa = { version = "0.1.2", default-features = false, features = ["alloc", "zeroize"] }
 # Static distilled embeddings, computed in process. `local-only` drops hf-hub
 # and its HTTP client, so the server never reaches the network to embed;
 # `fancy-regex` avoids `onig`, which binds the Oniguruma C library.
@@ -36,10 +42,21 @@ model2vec-rs = { version = "0.2", default-features = false, features = [
     "fancy-regex",
 ] }
 rpassword = "7.5.4"
+# Never named in the source. It is here for one feature: `prefer-post-quantum`
+# makes the hybrid X25519MLKEM768 key exchange the first one offered on the
+# connection to PostgreSQL, which sqlx would otherwise leave behind X25519.
+# That connection carries every event, so when the database is on another host
+# it is as worth recording-now-decrypting-later as the ingest path is.
+rustls = { version = "0.23.27", default-features = false, features = [
+    "aws_lc_rs",
+    "prefer-post-quantum",
+] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.151"
 sha2 = "0.11.0"
-sqlx = { version = "0.9.0", features = ["runtime-tokio", "tls-rustls", "postgres", "chrono", "uuid", "json", "migrate", "sqlite"] }
+# `tls-rustls-aws-lc-rs` rather than `tls-rustls`, which is ring and has no
+# ML-KEM. Same roots, same verification; only the provider differs.
+sqlx = { version = "0.9.0", features = ["runtime-tokio", "tls-rustls-aws-lc-rs", "postgres", "chrono", "uuid", "json", "migrate", "sqlite"] }
 subtle = "2.6.1"
 thiserror = "2.0.20"
 tokio = { version = "1.53.1", features = ["full"] }

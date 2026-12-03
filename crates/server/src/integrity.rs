@@ -60,8 +60,46 @@ impl IntegrityStore {
         .execute(&pool)
         .await?;
 
+        // Things that must happen exactly once, recorded here rather than in
+        // Postgres for the same reason the checkpoints are: whoever can rewrite
+        // the database must not also be able to say it never happened.
+        sqlx::query(
+            "CREATE TABLE IF NOT EXISTS markers ( \
+                name         TEXT PRIMARY KEY, \
+                value        TEXT NOT NULL, \
+                recorded_at  TEXT NOT NULL \
+             )",
+        )
+        .execute(&pool)
+        .await?;
+
         tracing::info!(path, "integrity store opened");
         Ok(Self { pool })
+    }
+
+    pub async fn marker(&self, name: &str) -> Result<Option<String>, sqlx::Error> {
+        let row: Option<(String,)> = sqlx::query_as("SELECT value FROM markers WHERE name = ?1")
+            .bind(name)
+            .fetch_optional(&self.pool)
+            .await?;
+
+        Ok(row.map(|(value,)| value))
+    }
+
+    /// Records a marker. The first value written stands; a second call with the
+    /// same name changes nothing.
+    pub async fn set_marker(&self, name: &str, value: &str) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            "INSERT INTO markers (name, value, recorded_at) \
+             VALUES (?1, ?2, datetime('now')) \
+             ON CONFLICT(name) DO NOTHING",
+        )
+        .bind(name)
+        .bind(value)
+        .execute(&self.pool)
+        .await?;
+
+        Ok(())
     }
 
     pub async fn record(

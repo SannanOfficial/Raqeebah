@@ -267,11 +267,13 @@ async fn sign_service(
     };
 
     let signature = signer.sign(&chain_head);
+    let pq_signature = signer.sign_pq(&chain_head);
 
     let result = sqlx::query(
         "INSERT INTO chain_signatures \
-            (service_id, sequence_number, chain_head, signature, public_key_id) \
-         VALUES ($1, $2, $3, $4, $5) \
+            (service_id, sequence_number, chain_head, signature, public_key_id, \
+             pq_signature, pq_public_key_id) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7) \
          ON CONFLICT (service_id, sequence_number) DO NOTHING",
     )
     .bind(service_id)
@@ -279,6 +281,8 @@ async fn sign_service(
     .bind(&chain_head)
     .bind(&signature)
     .bind(signer.key_id())
+    .bind(&pq_signature)
+    .bind(signer.pq_key_id())
     .execute(pg)
     .await;
 
@@ -320,17 +324,21 @@ async fn sign_audit(pg: &PgPool, signer: &Signer_, pending: &mut Option<AuditPen
     };
 
     let signature = signer.sign(&chain_head);
+    let pq_signature = signer.sign_pq(&chain_head);
 
     let result = sqlx::query(
         "INSERT INTO audit_signatures \
-            (sequence_number, chain_head, signature, public_key_id) \
-         VALUES ($1, $2, $3, $4) \
+            (sequence_number, chain_head, signature, public_key_id, \
+             pq_signature, pq_public_key_id) \
+         VALUES ($1, $2, $3, $4, $5, $6) \
          ON CONFLICT (sequence_number) DO NOTHING",
     )
     .bind(sequence_number)
     .bind(&chain_head)
     .bind(&signature)
     .bind(signer.key_id())
+    .bind(&pq_signature)
+    .bind(signer.pq_key_id())
     .execute(pg)
     .await;
 

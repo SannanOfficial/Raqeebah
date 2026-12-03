@@ -269,7 +269,9 @@ export type Finding =
       kind: "unknown_signing_key";
       sequence_number: number;
       public_key_id: string;
-    };
+    }
+  | { kind: "missing_post_quantum_signature"; sequence_number: number }
+  | { kind: "invalid_post_quantum_signature"; sequence_number: number };
 
 export interface VerificationReport {
   service_id: string;

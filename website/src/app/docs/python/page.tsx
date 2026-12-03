@@ -30,6 +30,16 @@ export default function Page() {
           yours does.
         </P>
         <P>
+          TLS is the interpreter&rsquo;s <Mono>ssl</Mono> module. Where that is
+          OpenSSL 3.5 or later, connections use a{" "}
+          <Link href="/docs/integrity#post-quantum" className="rq-link underline">
+            post-quantum key exchange
+          </Link>
+          ;{" "}
+          <Mono>python -c &quot;import ssl; print(ssl.OPENSSL_VERSION)&quot;</Mono>{" "}
+          prints the version.
+        </P>
+        <P>
           The API is synchronous, and that is the faithful shape rather than a
           simplification. The delivery machinery this shares with the{" "}
           <Link href="/docs/cli" className="rq-link underline">

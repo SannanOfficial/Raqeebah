@@ -21,6 +21,10 @@ function title(finding: Finding): string {
       return `Chain truncated — ${formatCount(finding.checkpoint - finding.actual)} events missing from the end`;
     case "unknown_signing_key":
       return `Signed by an unknown key at ${finding.sequence_number}`;
+    case "missing_post_quantum_signature":
+      return `No post-quantum signature at ${finding.sequence_number}`;
+    case "invalid_post_quantum_signature":
+      return `Post-quantum signature invalid at ${finding.sequence_number}`;
   }
 }
 

@@ -69,6 +69,13 @@ done`}
         </Aside>
 
         <P>
+          When upgrading, apply the files that are new since the version you
+          run, before starting the new binary. A server that finds the
+          checkpoint tables without their post-quantum signature columns
+          refuses to start and names the file to apply.
+        </P>
+
+        <P>
           Two capabilities are detected at startup rather than required.{" "}
           <Mono>pg_trgm</Mono> enables substring search, and{" "}
           <Mono>pgvector</Mono> enables similarity search; both must be created
@@ -106,10 +113,11 @@ CREATE EXTENSION IF NOT EXISTS vector;    -- optional: similarity search`}
         </P>
         <Refs>
           <Ref name="raqeebah_key" meta="SIGNING_KEY_PATH">
-            The Ed25519 private key that signs chain checkpoints. Created on
-            first start if absent. Back it up and keep it readable only by the
-            server: lose it and previously signed checkpoints can no longer be
-            attributed to this server.
+            The secret that signs chain checkpoints. Both signing keys — Ed25519
+            and ML-DSA-65 — are derived from it, so it is still one file.
+            Created on first start if absent. Back it up and keep it readable
+            only by the server: lose it and previously signed checkpoints can
+            no longer be attributed to this server.
           </Ref>
           <Ref name="raqeebah_integrity.db" meta="INTEGRITY_STORE_PATH">
             A small SQLite side-store, reconciled against PostgreSQL at startup.
@@ -123,7 +131,10 @@ CREATE EXTENSION IF NOT EXISTS vector;    -- optional: similarity search`}
         <P>
           The server binds <Mono>0.0.0.0:3000</Mono>, hardcoded. It speaks plain
           HTTP and terminates no TLS of its own, so anything reachable beyond a
-          trusted network belongs behind a reverse proxy that does.
+          trusted network belongs behind a reverse proxy that does. Choose one
+          that offers the <Mono>X25519MLKEM768</Mono> key exchange — the
+          collectors ask for it first, and it is what keeps recorded traffic
+          from being decrypted later.
         </P>
         <P>
           When it is behind one, set <Mono>SECURE_COOKIES=true</Mono> so the
@@ -156,7 +167,7 @@ CREATE EXTENSION IF NOT EXISTS vector;    -- optional: similarity search`}
             Size of the connection pool.
           </Ref>
           <Ref name="SIGNING_KEY_PATH" meta="./raqeebah_key">
-            The Ed25519 signing key. Created if missing.
+            The checkpoint signing key. Created if missing.
           </Ref>
           <Ref name="INTEGRITY_STORE_PATH" meta="sqlite://./raqeebah_integrity.db">
             The SQLite side-store for chain heads.
